@@ -4,8 +4,8 @@ import { MemStoreCommandError } from "../contracts/envelope.js";
 import { projectDisplay, suggestionId } from "./report.js";
 
 /**
- * Rules of the user's own that dreaming found and the user decides on (ADR-0191): dream items in
- * the `suggest` tier. An open suggestion has no apply_state; accepting one writes a Human-authored
+ * Rules of the user's own that dreaming put to the user (ADR-0191): dream items in the `suggest`
+ * tier, made only by runs before ADR-0193, which admits such rules without asking. An open suggestion has no apply_state; accepting one writes a Human-authored
  * Memory and records it as 'accepted', dismissing records 'dismissed'. Nothing here calls a model.
  */
 

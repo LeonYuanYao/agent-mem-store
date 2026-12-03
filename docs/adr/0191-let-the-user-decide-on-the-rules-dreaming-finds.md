@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0193
 ---
 
 # Let the user decide on the rules dreaming finds

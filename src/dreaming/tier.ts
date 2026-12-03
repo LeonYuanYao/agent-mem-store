@@ -1,5 +1,6 @@
 import type { SourceBranch } from "./branches.js";
 
+/** `suggest` only on items tiered while the user decided on their own rules (ADR-0191, superseded by ADR-0193). */
 export type DreamTier = "inject" | "suggest" | "branch" | "pool" | "review" | "drop";
 
 export interface TierInput {
@@ -37,14 +38,10 @@ export interface TierInput {
   readonly catchAllProject?: boolean;
   /**
    * The appraisal, reading the item with the rest of its Session, judged it of lasting value
-   * (ADR-0177). The verifier's durability guess on the lone claim does not override that (ADR-0179).
+   * (ADR-0177). The verifier's durability guess on the lone claim does not override that (ADR-0179),
+   * except for the user's own words, where both must find it lasting (ADR-0193).
    */
   readonly appraisedLasting?: boolean;
-  /**
-   * The appraisal judged the item a rule of the user's own (`keep_rule`): how agents should work,
-   * reply or what not to do for this user. The user decides on those (ADR-0191).
-   */
-  readonly appraisedRule?: boolean;
 }
 
 /**
@@ -70,30 +67,20 @@ export function retiredEvidence(evidence: readonly string[], prefixes: readonly 
 }
 
 /**
- * Local admission, then the user's say over their own rules (ADR-0191): knowledge that would be
- * injected but rests on the user's words, or that the appraisal judged a rule of the user's own,
- * becomes a suggestion the user accepts or dismisses. A run the user asked for is not asked again.
- */
-export function tierOf(input: TierInput): { readonly tier: DreamTier; readonly reason: string } {
-  const admitted = admissionOf(input);
-  if (admitted.tier !== "inject" || input.userRequested === true) return admitted;
-  // A quote the verifier found the user never said as their own rule does not make it the user's.
-  const userWords = input.explicitUser && !["pasted_task_instruction", "not_user_stated"].includes(input.userSupport ?? "");
-  return userWords || input.appraisedRule === true ? { tier: "suggest", reason: admitted.reason } : admitted;
-}
-
-/**
  * Local admission. Only repository-confirmed, user-stated or recurring knowledge
  * is injected automatically; knowledge from unmerged branches stays with its
  * branch unless the baseline confirms it; everything else remains searchable.
+ * The user's own rules are admitted like the rest once the appraisal kept them,
+ * without asking the user (ADR-0193).
  */
-function admissionOf(input: TierInput): { readonly tier: DreamTier; readonly reason: string } {
+export function tierOf(input: TierInput): { readonly tier: DreamTier; readonly reason: string } {
   if (input.retiredOnly === true) return { tier: "drop", reason: "retired_subject" };
   // The user's own instruction for one task may still be a preference: keep it searchable instead of dropping it.
   const userTaskInstruction = input.explicitUser && input.userSupport === "user_task_instruction";
   // The verifier's durability guess on a lone claim yields to a judgment of lasting value: the appraisal's (ADR-0179),
   // or the user's own request to keep the material (ADR-0182), whose extraction already leaves out one-off state.
-  const keptForGood = input.appraisedLasting === true || input.userRequested === true;
+  // Written without the user's say, the user's own words need both the verifier and the appraisal (ADR-0193).
+  const keptForGood = (input.appraisedLasting === true && !input.explicitUser) || input.userRequested === true;
   if (input.durability === "episodic" && !userTaskInstruction && !keptForGood) return { tier: "drop", reason: "episodic" };
   if (input.catchAllProject === true && input.scope !== "global") return { tier: "drop", reason: "catch_all_project" };
   if (input.verdict === "contradicted" || input.verdict === "stale") return { tier: "review", reason: input.verdict };

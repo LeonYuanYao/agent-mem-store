@@ -418,9 +418,9 @@ async function checkNextRefinements(
 
 /**
  * Appraises the next batch of merged items (ADR-0177): the judge model sees the items of each
- * Session together and keeps those of lasting value. User-stated items are not appraised (the
- * verifier still tells a lasting rule from a one-task request), and neither are the items of a
- * run the user asked for. Returns undefined when nothing is left to appraise.
+ * Session together and keeps those of lasting value. User-stated items are appraised too, marked
+ * as such, since nobody confirms them before they are written (ADR-0193); the items of a run the
+ * user asked for are not. Returns undefined when nothing is left to appraise.
  */
 async function appraiseNextBatch(
   database: DatabaseSync,
@@ -429,8 +429,8 @@ async function appraiseNextBatch(
 ): Promise<string | undefined> {
   if (!request.configuration.appraise || run.request !== undefined || request.model.appraise === undefined) return undefined;
   const pending = database.prepare(
-    `SELECT item_id, statement, claim_type, session_ids_json, detail FROM dream_items
-     WHERE run_id = ? AND appraisal_json IS NULL AND explicit_user = 0 ORDER BY item_id`
+    `SELECT item_id, statement, claim_type, session_ids_json, detail, explicit_user FROM dream_items
+     WHERE run_id = ? AND appraisal_json IS NULL ORDER BY item_id`
   ).all(run.runId);
   if (pending.length === 0) return undefined;
   const bySession = new Map<string, typeof pending>();
@@ -455,12 +455,12 @@ async function appraiseNextBatch(
     aliases.set(alias, item);
     const detail = typeof item.detail === "string" && item.detail !== "" ? `\n\n${item.detail}` : "";
     return { id: alias, claim_type: String(item.claim_type), sessions: parseJson<string[]>(item.session_ids_json, []).length,
-      memory: `${String(item.statement)}${detail}`.slice(0, 1_000) };
+      ...(item.explicit_user === 1 ? { user_stated: true as const } : {}), memory: `${String(item.statement)}${detail}`.slice(0, 1_000) };
   }));
   const { results, usage } = await request.model.appraise({ projectLabel: roots.join(", ") || run.projectId, groups: payload });
   let low = 0;
   for (const [alias, item] of aliases) {
-    // An item the model skipped is kept: appraisal only ever removes what it judged, and never makes a rule of the user's.
+    // An item the model skipped is kept: appraisal only ever removes what it judged.
     const result = results.find((candidate) => candidate.id === alias) ?? { id: alias, value: "keep_usage", reason: "appraiser_omitted" };
     if (!result.value.startsWith("keep")) low += 1;
     database.prepare("UPDATE dream_items SET appraisal_json = ? WHERE item_id = ?")
@@ -817,7 +817,6 @@ async function stepRun(
           userRequested: run.request !== undefined,
           // Low-value appraisals stopped above, so an appraisal here judged the item worth keeping.
           appraisedLasting: appraisal !== undefined,
-          appraisedRule: appraisal?.value === "keep_rule",
           verdict: finalVerdict,
           durability: verdict?.durability ?? "long_term",
           branch: defense?.branch || verdict?.branch || "",

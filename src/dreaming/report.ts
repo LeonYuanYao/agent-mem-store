@@ -240,6 +240,8 @@ export async function writeDreamReport(request: {
   ];
   for (const tier of ["inject", "suggest", "branch", "review", "pool", "drop"]) {
     const group = items.filter((item) => item.tier === tier);
+    // Runs tier nothing as a suggestion since ADR-0193; only earlier runs have the section.
+    if (tier === "suggest" && group.length === 0) continue;
     lines.push(`## ${tierTitles[tier] ?? tier} · ${String(group.length)}`, "");
     for (const item of group) {
       const verdict = parse<{ verdict?: string; evidence?: string[]; reason?: string; user_support?: string; documented_at?: string;
@@ -336,7 +338,8 @@ export async function writeDreamOverview(request: {
     "# Dreams 总览",
     "",
     `- 截至 ${at.toPlainDate().toString()} ${at.toPlainTime().toString().slice(0, 5)}：最近 ${String(overviewWindowDays)} 天 dreaming 保留下来的知识（不含丢弃层），同一表述只列最近一次。`,
-    `- ${tierOrder.map((tier) => `${(tierTitles[tier] ?? tier).replace(/（.*$/u, "")} ${String(totals.get(tier) ?? 0)}`).join(" · ")}`,
+    `- ${tierOrder.filter((tier) => tier !== "suggest" || totals.has(tier))
+      .map((tier) => `${(tierTitles[tier] ?? tier).replace(/（.*$/u, "")} ${String(totals.get(tier) ?? 0)}`).join(" · ")}`,
     "- 影子模式：这些知识还没有写成正式记忆，也不会被注入；「注入层」是开启 apply 模式后会自动注入的部分。每条后面的链接是对应的单次报告（含验证证据）。",
     ""
   ];
