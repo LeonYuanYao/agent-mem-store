@@ -349,7 +349,7 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | `hook_display` | `"summary"` | Codex 每次注入显示什么：`off`、`summary`（一行条数和 token 数）、`items`（再加每条记忆一行）或 `full`（再加完整注入文本）。`off` 仍会显示采集失败。各模式下模型收到的上下文都一样 |
 | `claude_hook_display`、`antigravity_hook_display` | `"summary"` | Claude Code 和 Antigravity 的同一设置；它们的采集失败只写到 hook 的 stderr |
 
-没写的键按上表默认处理。配置文件解析失败，或两个注入开关的值无效时，注入退回到只用人工撰写的记忆
+没写的键按上表默认处理，未知的键会被忽略（`memstore doctor` 会报出来）。配置文件解析失败，或两个注入开关的值无效时，注入退回到只用人工撰写的记忆
 （dreaming 关闭时 Codex 还会停止采集）。`[adapters]` 里任何一个值无效，三个显示设置都会退回 `"summary"`。
 子 agent 和 `codex exec` 两个开关不影响显式的 MCP 和 Skill 调用，也去不掉子 agent 从父会话继承来的上下文。
 
@@ -375,9 +375,9 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | `host_skill_roots` | `[]` | agent 会加载的 Skill 目录；在 Git 项目里，每个 agent 都会从中加载的知识不再写成记忆 |
 | `host_instruction_files` | `[]` | 每个会话都会加载的指令文件；apply 时当作人工撰写的知识 |
 | `instruction_suggestions` | `true` | 为 `host_instruction_files` 建议全局规则 |
-| `codex_home` | `"~/.codex"` | Worker 没有 `MEMSTORE_LUNA_CODEX_HOME` 时模型调用用的 Codex 目录。安装器总会设置这个环境变量（取 `--luna-codex-home`，默认 `~/.codex`），所以在装好的 Worker 里以环境变量为准；`codex_home` 则用于命令行里的 `dream run`、`dream apply` |
+| `codex_home` | 不设置 | dreaming 模型调用用的 Codex 目录。设置了就优先于 `MEMSTORE_LUNA_CODEX_HOME`；不设置时用这个环境变量（安装器按 `--luna-codex-home` 写进 Worker，默认 `~/.codex`），再没有就用 `~/.codex` |
 
-这一段整体校验：有一个未知或拼错的键，整段就无效，dreaming 回到默认值，也就是关闭。
+这一段整体校验：有一个未知或拼错的键，整段就无效，dreaming 回到默认值，也就是关闭。`memstore doctor` 会在 `runtime_config` 一项里指出是哪个键。
 
 **`[jev]`** 配置可选的 [Jev 相关性过滤](#可选的-jev-相关性过滤)。
 
@@ -392,6 +392,7 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | `retention.capture_dead_letter_payload_days` | `90` | 处理失败的采集事件，同上 |
 | `retention.injection_receipt_days` | `30` | 删除旧的检索回执，保留受保护的证据和每日汇总 |
 | `retention.sensitivity_metadata_days` | `15` | 删除旧的敏感信息诊断 |
+| `retention.candidate_tombstone_days` | `180` | 删除过期候选留下的无正文删除标记；不影响记忆本身的删除标记 |
 
 容量只限制参与检索的在用集合（Working Set）：移出在用集合的记忆仍然保存，之后还能回来。项目默认目标 2,500 条、
 硬上限 3,500、回落线 2,200；全局默认 300、500、270。
@@ -440,7 +441,7 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 在其他模型任务重新成功后会自动重试，最多两次，间隔六小时。修好原因后想自己恢复，先运行
 `memstore operation retry RUN_ID --preview`，再去掉 `--preview` 运行，从失败的那一页接着做，已完成的页会保留。
 
-`doctor` 不检查 `[dreaming]` 和 `[jev]` 两段配置；dreaming 没有运行时，先查这两段里有没有未知的键。
+`doctor` 还会校验 `config.toml` 里的 `[dreaming]`、`[jev]` 和 `[adapters]`：拼错的键或无效的值本来会让 dreaming 或 Jev 悄悄失效，现在会显示为 `runtime_config` 警告，并指出是哪个键。
 
 ## 可选的 Jev 相关性过滤
 

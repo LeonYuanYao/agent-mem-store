@@ -425,7 +425,8 @@ request, so changes need no Worker restart unless noted.
 | `hook_display` | `"summary"` | What Codex shows per injection: `off`, `summary` (one line with count and tokens), `items` (plus one line per Memory) or `full` (plus the exact injected text). `off` still shows capture failures. The model's context is the same in every mode |
 | `claude_hook_display`, `antigravity_hook_display` | `"summary"` | The same for Claude Code and Antigravity; their capture failures go only to the hook's stderr |
 
-Missing keys use the defaults above. If the file cannot be parsed, or the two
+Missing keys use the defaults above and unknown keys are ignored (`memstore doctor`
+reports them). If the file cannot be parsed, or the two
 injection switches hold invalid values, injection falls back to Human-authored
 Memory only (and, with dreaming off, Codex stops capturing). An invalid value
 anywhere in `[adapters]` resets the three display settings to `"summary"`. The
@@ -454,10 +455,11 @@ cannot remove context a subagent inherited from its parent.
 | `host_skill_roots` | `[]` | Skill directories agents load; in a Git Project, knowledge that every agent working there loads from them is not written as Memory |
 | `host_instruction_files` | `[]` | Instruction files every session loads; apply treats them as Human-authored |
 | `instruction_suggestions` | `true` | Suggest Global rules for `host_instruction_files` |
-| `codex_home` | `"~/.codex"` | Codex home for model calls when the Worker has no `MEMSTORE_LUNA_CODEX_HOME`. Setup always sets that variable (from `--luna-codex-home`, default `~/.codex`), so on an installed Worker it takes precedence; `codex_home` then applies to `dream run` and `dream apply` from the command line |
+| `codex_home` | unset | Codex home for dreaming's model calls. When set it takes precedence over `MEMSTORE_LUNA_CODEX_HOME`; when unset, that variable is used (setup writes it into the Worker from `--luna-codex-home`, default `~/.codex`), then `~/.codex` |
 
 The section is validated as a whole: an unknown or misspelled key makes it invalid,
-and dreaming falls back to the defaults, which means off.
+and dreaming falls back to the defaults, which means off. `memstore doctor` reports
+the offending key under `runtime_config`.
 
 **`[jev]`** configures the optional [Jev relevance filter](#optional-jev-relevance-filter).
 
@@ -472,6 +474,7 @@ Portable policy that travels with the Vault. Retention defaults:
 | `retention.capture_dead_letter_payload_days` | `90` | The same for events that failed processing |
 | `retention.injection_receipt_days` | `30` | Old receipts are removed, keeping protected evidence and daily summaries |
 | `retention.sensitivity_metadata_days` | `15` | Old sensitivity diagnostics are removed |
+| `retention.candidate_tombstone_days` | `180` | Body-free tombstones of expired Candidates are removed; Memory tombstones are not affected |
 
 Capacity limits only the active recall Working Set: Memory moved out of it is
 kept and can come back. Project defaults are a 2,500-item target, 3,500 hard limit
@@ -539,8 +542,9 @@ model work succeeds again. To resume it yourself after fixing the cause, run
 `memstore operation retry RUN_ID --preview`, then again without `--preview`; it
 continues from the failed page and keeps completed pages.
 
-The `[dreaming]` and `[jev]` sections are not checked by `doctor`; if dreaming does
-not run, check those sections for an unknown key first.
+`doctor` also validates `[dreaming]`, `[jev]` and `[adapters]` in `config.toml`: a
+misspelled key or invalid value, which would otherwise silently turn dreaming or Jev
+off, shows up as a `runtime_config` warning naming the key.
 
 ## Optional Jev relevance filter
 
