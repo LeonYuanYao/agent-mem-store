@@ -128,7 +128,7 @@ test("a synthetic irrelevant Bad Case passes the reviewed Class B repair loop", 
   const prepared = await prepareRepair({
     runtimeRoot: fixture.runtimeRoot,
     badCaseId: fixture.badCase.badCaseId,
-    activeModel: "gpt-5.6",
+    activeModel: "gpt-6.1-sol",
     programVersion: "0.1.0-test",
     codeRevision: "fixture-before",
     preparedAt: "2026-08-08T10:03:00.000Z"
@@ -136,7 +136,7 @@ test("a synthetic irrelevant Bad Case passes the reviewed Class B repair loop", 
 
   expect(prepared).toMatchObject({
     state: "diagnosing",
-    modelRequirement: { required: "gpt-5.6", satisfied: true }
+    modelRequirement: { required: "gpt-6-or-later", satisfied: true }
   });
   expect(JSON.parse(await readFile(join(prepared.bundlePath, "context.json"), "utf8"))).toMatchObject({
     badCaseId: fixture.badCase.badCaseId,
@@ -200,6 +200,29 @@ test("a synthetic irrelevant Bad Case passes the reviewed Class B repair loop", 
   database.close();
 });
 
+test.each([
+  ["gpt-6-luna", true],
+  ["gpt-6.1-terra", true],
+  ["gpt-6.1-sol", true],
+  ["gpt-7", true],
+  ["gpt-5.6", false],
+  ["gpt-5.6-luna", false],
+  ["gpt-60", true],
+  ["claude-opus-5-5", false]
+])("repair accepts a current-generation GPT model (%s: %s)", async (activeModel, satisfied) => {
+  const fixture = await badCaseFixture();
+  const prepared = await prepareRepair({
+    runtimeRoot: fixture.runtimeRoot,
+    badCaseId: fixture.badCase.badCaseId,
+    activeModel,
+    programVersion: "0.1.0-test",
+    codeRevision: "fixture-before",
+    preparedAt: "2026-12-08T10:03:00.000Z",
+    preview: true
+  });
+  expect(prepared.modelRequirement).toMatchObject({ required: "gpt-6-or-later", satisfied });
+});
+
 test("unconfirmed models warn and Class C repairs require runtime observation", async () => {
   const fixture = await badCaseFixture();
   const prepared = await prepareRepair({
@@ -211,7 +234,7 @@ test("unconfirmed models warn and Class C repairs require runtime observation", 
     preparedAt: "2026-08-01T10:03:00.000Z"
   });
   expect(prepared.modelRequirement).toMatchObject({ satisfied: false });
-  expect(prepared.modelRequirement.warning).toContain("GPT-5.6");
+  expect(prepared.modelRequirement.warning).toContain("GPT-6 or later");
 
   await recordRepairProposal({
     runtimeRoot: fixture.runtimeRoot,

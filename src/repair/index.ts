@@ -52,18 +52,25 @@ function assertStringList(values: readonly string[], name: string): readonly str
   return z.array(z.string().trim().min(1)).min(1, `${name} must contain at least one item.`).parse(values);
 }
 
+/**
+ * Repair runs in a user-started foreground Codex session on a current-generation GPT model
+ * (ADR-0035, ADR-0195): GPT-6 or later, any tier, so the check does not go stale at each release.
+ */
+const minimumRepairModelGeneration = 6;
+
 function modelRequirement(activeModel: string): {
-  readonly required: "gpt-5.6";
+  readonly required: "gpt-6-or-later";
   readonly satisfied: boolean;
   readonly warning?: string;
 } {
-  const satisfied = /^gpt-5\.6(?:$|[-:])/iu.test(activeModel.trim());
+  const generation = /^gpt-(\d+)(?:\.\d+)?(?:$|[-:])/iu.exec(activeModel.trim())?.[1];
+  const satisfied = generation !== undefined && Number(generation) >= minimumRepairModelGeneration;
   return {
-    required: "gpt-5.6",
+    required: "gpt-6-or-later",
     satisfied,
     ...(satisfied
       ? {}
-      : { warning: "GPT-5.6 model identity is not confirmed; do not claim the repair requirement is satisfied." })
+      : { warning: "A GPT-6 or later model identity is not confirmed; do not claim the repair requirement is satisfied." })
   };
 }
 

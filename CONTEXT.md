@@ -33,11 +33,11 @@ _Avoid_: 用户知识、完整 Session 副本、仅凭模型猜测的错误标�
 _Avoid_: 原文 hash 即完整诊断、每次出现一个新案例、定时扫描续期
 
 **Repair Bundle（修复包）**:
-用户显式启动修复 Skill 后，针对一个或一组 Bad Case 按需生成的本机工作包，包含诊断、修改建议、复现材料和验证计划。它为 Codex + GPT-5.6 修复流程提供上下文，但不授权自动修改 Prompt、阈值、检索算法或知识数据。
+用户显式启动修复 Skill 后，针对一个或一组 Bad Case 按需生成的本机工作包，包含诊断、修改建议、复现材料和验证计划。它为 Codex + GPT-6 及以后模型的修复流程提供上下文，但不授权自动修改 Prompt、阈值、检索算法或知识数据。
 _Avoid_: 自动修复结果、Canonical Memory Data、后台静默代码修改
 
 **MemStore Repair Skill（MemStore 修复技能）**:
-用户显式调用的 `$memstore-repair` 前台工作流。它要求使用 Codex + GPT-5.6，先只读诊断并在方案 Review 后执行获准修改，再以测试、离线回放和 Shadow 证据通过激活 Review；Skill 不能自行切换或伪称模型，也不能自动 commit、push、改 Vault 知识或全局 Agent 配置。
+用户显式调用的 `$memstore-repair` 前台工作流。它要求使用 Codex + GPT-6 或更新一代的模型（任意档位，ADR-0195），先只读诊断并在方案 Review 后执行获准修改，再以测试、离线回放和 Shadow 证据通过激活 Review；Skill 不能自行切换或伪称模型，也不能自动 commit、push、改 Vault 知识或全局 Agent 配置。
 _Avoid_: 后台修复 Worker、Luna 自动调参、无 Review 激活
 
 **Relevant Safety Opportunity（相关安全机会）**:

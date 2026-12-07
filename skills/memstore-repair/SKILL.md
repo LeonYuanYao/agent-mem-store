@@ -9,7 +9,7 @@ Repair one or more stored Bad Cases without exposing raw local data or silently 
 
 ## Preconditions
 
-- Confirm this is a user-started foreground Codex session using GPT-5.6. If model identity is unavailable or different, warn clearly and do not claim the requirement is met.
+- Confirm this is a user-started foreground Codex session on a GPT-6 or later model (any tier, such as `gpt-6.1-sol`; ADR-0195). If model identity is unavailable or older, warn clearly and do not claim the requirement is met.
 - Work in the MemStore repository. Do not edit the Obsidian Vault as part of product repair.
 - Never commit, push, install, restart components, change global Codex configuration, or resolve a case without separate authority.
 

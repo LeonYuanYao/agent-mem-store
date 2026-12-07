@@ -26,6 +26,8 @@ Creates repair bundles and audit records. Product-code edits and approval decisi
 
 Recording a proposal does not approve applying it. Preserve risk-class and gate requirements; synthetic replay is not a substitute for required live safety observations. Do not implement silent background repairs here.
 
+`prepare` checks the active model (`--model`, else `CODEX_MODEL`) against the repair requirement: a GPT model of generation 6 or later, any tier (ADR-0195). Other or unknown identities get a warning, never a claim that the requirement is met.
+
 ## Verification
 
 Run from the repository root:
