@@ -202,11 +202,6 @@ export function routePath(map: RepoMap, path: string): { readonly repo: RepoEntr
   return undefined;
 }
 
-export function baselineIsFresh(repo: RepoEntry, now: string, freshDays: number): boolean {
-  if (repo.fetchedAt === null || repo.sha === null) return false;
-  return Date.parse(now) - Date.parse(repo.fetchedAt) <= freshDays * 86_400_000;
-}
-
 /** Recent branches by the repository owner that are not merged into the baseline. */
 export async function ownerUnmergedBranches(
   repo: RepoEntry,

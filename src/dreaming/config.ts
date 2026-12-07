@@ -50,7 +50,9 @@ export const dreamingConfigurationSchema = z.object({
   }).strict()).max(20).default([]),
   verify_batch_size: z.number().int().min(1).max(8).default(3),
   verify_parallelism: z.number().int().min(1).max(6).default(3),
-  fresh_days: z.number().int().min(1).max(90).default(7),
+  // Retired and unused: nothing ever read it. Still accepted, with its old range, so existing files stay
+  // valid; it is dropped from the parsed configuration below.
+  fresh_days: z.number().int().min(1).max(90).optional(),
   // Machine-local agent skill directories searched as auto-loaded guidance ("~" expands to the home directory).
   host_skill_roots: z.array(z.string().min(1)).max(10).default([]),
   // User-wide instruction files every session loads (for example the agents' global AGENTS.md or
@@ -64,7 +66,10 @@ export const dreamingConfigurationSchema = z.object({
   // so legacy Luna governance and quality work stay off. Calls in `~/.codex` stay ephemeral; a home kept
   // for these calls keeps their session files (ADR-0189).
   codex_home: z.string().min(1).optional()
-}).strict();
+}).strict().transform(({ fresh_days: retired, ...configuration }) => {
+  void retired;
+  return configuration;
+});
 
 export type DreamingConfiguration = z.infer<typeof dreamingConfigurationSchema>;
 
