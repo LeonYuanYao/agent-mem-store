@@ -5,7 +5,7 @@ import { dismissInstructionSuggestion, instructionSuggestionLines, readInstructi
 import { acceptRule, dismissRule, listRules } from "../operations/rule-suggestions.js";
 import { recallSources } from "../retrieval/sources.js";
 import { fetchLarkDocument, rememberDocument } from "../operations/remember-document.js";
-import { readDreamingConfiguration, type DreamingConfiguration } from "../dreaming/config.js";
+import { readDreamingConfiguration, resolveDreamingCodexHome, type DreamingConfiguration } from "../dreaming/config.js";
 import { CodexDreamModel, type DreamModel } from "../dreaming/model.js";
 import { applyCompletedRuns, inspectDreams, renderDreamReports, rollbackDreamMemories, runNextDreamStep, startDreamRun } from "../dreaming/run.js";
 import { writeApplyNote } from "../dreaming/report.js";
@@ -520,7 +520,7 @@ async function configuredWorkerAdapters(
   }
   const dreamModel = (configuration: DreamingConfiguration): DreamModel => new CodexDreamModel({
         codexExecutable: process.env.MEMSTORE_CODEX_EXECUTABLE ?? "codex",
-        codexHome: resolve(codexHome ?? configuration.codex_home.replace(/^~(?=\/|$)/u, homedir())),
+        codexHome: resolveDreamingCodexHome(configuration),
         isolatedHome: resolve(runtimeRoot, "luna-home"),
         temporaryRoot: resolve(runtimeRoot, "tmp"),
         extractEffort: configuration.extract_effort,
@@ -537,7 +537,7 @@ async function configuredWorkerAdapters(
     if (dreaming?.enabled === true) {
       quality = new CodexLunaAdapter({
         codexExecutable: process.env.MEMSTORE_CODEX_EXECUTABLE ?? "codex",
-        codexHome: resolve(dreaming.codex_home.replace(/^~(?=\/|$)/u, homedir())),
+        codexHome: resolveDreamingCodexHome(dreaming),
         isolatedHome: resolve(runtimeRoot, "luna-home"),
         temporaryRoot: resolve(runtimeRoot, "tmp")
       });

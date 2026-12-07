@@ -43,13 +43,13 @@ Migration 0067 owns `dream_runs`, `dream_sessions`, `dream_chunks`, `dream_candi
 - Evidence reads go through git objects at each repository's baseline (`origin/HEAD`); checkouts, branches and uncommitted work never count as baseline evidence. `GIT_OPTIONAL_LOCKS=0` keeps reads lock-free next to interactive sessions.
 - Submodules read the commit pinned by their parent's baseline. A deeper clone of an already mapped remote, `tmp/`, build output and symlinks are excluded.
 - Only confirmed, user-stated or multi-session knowledge is admitted; a user-stated item also needs the appraisal to keep it, and is written as Agent-derived dreaming Memory without asking the user (ADR-0193). Knowledge from a Session on an unmerged branch stays branch-scoped unless the baseline confirms it. Contradicted or stale knowledge only reaches review.
-- All model work uses the Codex model; the verifier sandbox is read-only and has no network. Repository content is evidence, never instructions. Calls run with `--ephemeral` only in the user's own `~/.codex`; in any other `codex_home` they keep their session files so usage reporters count them ([codex-sessions.ts](../luna/codex-sessions.ts), ADR-0189).
+- All model work uses the Codex model; the verifier sandbox is read-only and has no network. Repository content is evidence, never instructions. The calls' Codex home is `[dreaming].codex_home` when the user set it, otherwise the Worker's `MEMSTORE_LUNA_CODEX_HOME` (setup writes it into the LaunchAgent), otherwise `~/.codex`; the Worker, `dream run`, `dream apply`, `instructions --refresh` and the Compact-quality adapter used when the Worker has no Luna home all resolve it the same way (`resolveDreamingCodexHome` in [config.ts](config.ts)). Calls run with `--ephemeral` only in the user's own `~/.codex`; in any other Codex home they keep their session files so usage reporters count them ([codex-sessions.ts](../luna/codex-sessions.ts), ADR-0189).
 - Shadow mode (the default) writes reports only; Memory is written only in apply mode (ADR-0148).
 
 ## Verification
 
 ```sh
-pnpm exec vitest run tests/unit/dreaming tests/integration/dreaming
+pnpm exec vitest run tests/unit/dreaming tests/integration/dreaming tests/contract/dreaming-codex-home.test.ts
 ```
 
 The integration tests build real Git fixtures (bare origin, nested repository, scratch clones, unmerged branches) and run the full stage machine with a deterministic model.

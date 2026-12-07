@@ -58,15 +58,30 @@ export const dreamingConfigurationSchema = z.object({
   host_instruction_files: z.array(z.string().min(1)).max(10).default([]),
   // Suggest Global rules that hold in every session for those files (ADR-0181); never edits them.
   instruction_suggestions: z.boolean().default(true),
-  // Codex home for dreaming's model calls. Independent of MEMSTORE_LUNA_CODEX_HOME so enabling
-  // dreaming does not also restart legacy Luna governance and quality work. Calls in `~/.codex` stay
-  // ephemeral; a home kept for these calls keeps their session files (ADR-0189).
-  codex_home: z.string().min(1).default("~/.codex")
+  // Codex home for dreaming's model calls ("~" expands to the home directory). When set it wins over
+  // MEMSTORE_LUNA_CODEX_HOME, which setup writes into the Worker LaunchAgent; when absent the calls use
+  // that variable, then `~/.codex` (resolveDreamingCodexHome). Setting it never creates the Luna adapter,
+  // so legacy Luna governance and quality work stay off. Calls in `~/.codex` stay ephemeral; a home kept
+  // for these calls keeps their session files (ADR-0189).
+  codex_home: z.string().min(1).optional()
 }).strict();
 
 export type DreamingConfiguration = z.infer<typeof dreamingConfigurationSchema>;
 
 export const defaultDreamingConfiguration: DreamingConfiguration = dreamingConfigurationSchema.parse({});
+
+/**
+ * The Codex home of dreaming's model calls: `[dreaming].codex_home` when the user set it, otherwise
+ * the Worker's MEMSTORE_LUNA_CODEX_HOME, otherwise `~/.codex`.
+ */
+export function resolveDreamingCodexHome(
+  configuration: Pick<DreamingConfiguration, "codex_home">,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
+  userHome: string = homedir()
+): string {
+  if (configuration.codex_home !== undefined) return resolve(configuration.codex_home.replace(/^~(?=\/|$)/u, userHome));
+  return resolve(environment.MEMSTORE_LUNA_CODEX_HOME ?? join(userHome, ".codex"));
+}
 
 /** `[dreaming].skip_roots` with "~" expanded and symlinks resolved, so they compare with canonical Project roots. */
 export async function resolveSkipRoots(configuration: DreamingConfiguration): Promise<string[]> {
