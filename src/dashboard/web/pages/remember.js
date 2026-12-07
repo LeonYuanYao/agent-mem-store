@@ -56,8 +56,9 @@ export default async function render({ root, query, app }) {
   const requestedProject = query.get("project") ?? "";
   const state = {
     text: query.get("text") ?? "",
-    scope: query.get("scope") === "project" || requestedProject ? "project" : "global",
-    projectId: requestedProject || projects[0]?.id || "",
+    // MemStore files memories under a Project by default; Global needs an explicit choice.
+    scope: query.get("scope") === "global" && !requestedProject ? "global" : "project",
+    projectId: requestedProject,
     startup: ["auto", "always", "never"].includes(query.get("startup")) ? query.get("startup") : "auto"
   };
 
@@ -93,19 +94,22 @@ export default async function render({ root, query, app }) {
   }
 
   function drawScope() {
-    const options = projects.map((project) => ({ value: project.id, label: `${project.name}（${num(project.activeCount)} 条）` }));
+    const options = [
+      { value: "", label: "选择项目…" },
+      ...projects.map((project) => ({ value: project.id, label: `${project.name}（${num(project.activeCount)} 条）` }))
+    ];
     if (state.projectId && !projects.some((project) => project.id === state.projectId)) options.unshift({ value: state.projectId, label: state.projectId });
     mount(scopeHost,
-      segmented([{ value: "global", label: "全局" }, { value: "project", label: "项目" }], state.scope, (value) => {
+      segmented([{ value: "project", label: "项目" }, { value: "global", label: "全局" }], state.scope, (value) => {
         state.scope = value;
         mount(previewHost);
         drawScope();
       }, "作用域"),
       state.scope === "project"
-        ? options.length
+        ? options.length > 1 || state.projectId
           ? select(options, state.projectId, (value) => { state.projectId = value; mount(previewHost); }, { "aria-label": "项目", class: "select mrem-project" })
           : h("span", { class: "muted small" }, "还没有登记的项目；在项目目录里用过 MemStore 之后才会出现。")
-        : h("span", { class: "muted small" }, "所有项目的 Agent 都会读到"));
+        : h("span", { class: "muted small" }, "所有项目的 Agent 都会读到；只有确实跨项目适用的才写成全局。"));
   }
 
   async function preview() {
