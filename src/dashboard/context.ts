@@ -5,6 +5,8 @@ import type { EmbeddingAdapter } from "../retrieval/index.js";
 import { openRuntimeDatabaseReadOnly } from "../runtime/database.js";
 import { MemoryStore } from "./store.js";
 
+const embeddingIdleMilliseconds = 10 * 60 * 1000;
+
 export interface DashboardContextOptions {
   readonly runtimeRoot: string;
   readonly vaultRoot: string;
@@ -28,6 +30,8 @@ export class DashboardContext {
   private readonly clock: () => string;
   private embeddingPromise: Promise<EmbeddingAdapter | undefined> | undefined;
   private disposeEmbedding: (() => Promise<void>) | undefined;
+  private embeddingUsedAt = 0;
+  private embeddingTimer: NodeJS.Timeout | undefined;
   private readonly caches = new Map<string, { readonly expiresAt: number; readonly value: Promise<unknown> }>();
 
   public constructor(options: DashboardContextOptions) {
@@ -77,19 +81,42 @@ export class DashboardContext {
     this.store.invalidate();
   }
 
-  /** The installed embedding model, loaded once on first use; undefined when not installed. */
+  /**
+   * The installed embedding model, loaded on first use and unloaded again after
+   * ten idle minutes so the background service stays small; undefined when not installed.
+   */
   public embedding(): Promise<EmbeddingAdapter | undefined> {
-    this.embeddingPromise ??= loadConfiguredEmbeddingAdapter(this.runtimeRoot)
-      .then((loaded) => {
-        if (loaded === undefined) return undefined;
-        this.disposeEmbedding = () => loaded.dispose();
-        return loaded.adapter;
-      })
-      .catch(() => undefined);
+    this.embeddingUsedAt = Date.now();
+    if (this.embeddingPromise === undefined) {
+      this.embeddingPromise = loadConfiguredEmbeddingAdapter(this.runtimeRoot)
+        .then((loaded) => {
+          if (loaded === undefined) return undefined;
+          this.disposeEmbedding = () => loaded.dispose();
+          this.scheduleEmbeddingUnload();
+          return loaded.adapter;
+        })
+        .catch(() => undefined);
+    }
     return this.embeddingPromise;
   }
 
+  private scheduleEmbeddingUnload(): void {
+    clearTimeout(this.embeddingTimer);
+    this.embeddingTimer = setTimeout(() => {
+      if (Date.now() - this.embeddingUsedAt < embeddingIdleMilliseconds) {
+        this.scheduleEmbeddingUnload();
+        return;
+      }
+      const dispose = this.disposeEmbedding;
+      this.disposeEmbedding = undefined;
+      this.embeddingPromise = undefined;
+      void dispose?.().catch(() => undefined);
+    }, embeddingIdleMilliseconds);
+    this.embeddingTimer.unref();
+  }
+
   public async close(): Promise<void> {
+    clearTimeout(this.embeddingTimer);
     await this.disposeEmbedding?.();
   }
 }
