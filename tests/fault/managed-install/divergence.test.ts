@@ -46,11 +46,23 @@ test("repair and uninstall abort before mutation when a managed file diverges", 
   await writeFile(data.hooksPath, modifiedHooks);
 
   await expect(repairManagedIntegration(data)).rejects.toThrow(/diverged/u);
+  const workerCalls: string[] = [];
   await expect(uninstallManagedIntegration({
     homeRoot: data.homeRoot,
     runtimeRoot: data.runtimeRoot,
     uninstalledAt: "2026-08-08T12:10:00.000Z"
+  }, {
+    isLoaded: (service) => {
+      workerCalls.push(`print ${service}`);
+      return Promise.resolve(true);
+    },
+    bootout: (service) => {
+      workerCalls.push(`bootout ${service}`);
+      return Promise.resolve();
+    },
+    userId: () => 501
   })).rejects.toThrow(/diverged/u);
+  expect(workerCalls).toEqual([]);
   expect(await readFile(data.configPath, "utf8")).toBe(configBefore);
   expect(await readFile(data.hooksPath, "utf8")).toBe(modifiedHooks);
 });

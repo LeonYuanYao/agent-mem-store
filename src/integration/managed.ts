@@ -23,6 +23,11 @@ import { z } from "zod";
 import { writeFileAtomically } from "../contracts/atomic-file.js";
 import { lunaModelIdentity } from "../luna/model.js";
 import { initializeMemStore } from "../operations/initialize.js";
+import {
+  stopWorkerLaunchAgent,
+  workerLaunchAgentLabel,
+  type WorkerLaunchAgentControl
+} from "./worker-launch-agent.js";
 
 const candidateSchema = z.object({
   schemaVersion: z.literal(1),
@@ -1377,38 +1382,103 @@ export async function applyManagedIntegrationUpgrade(
   };
 }
 
-export async function uninstallManagedIntegration(request: {
-  readonly homeRoot: string;
-  readonly runtimeRoot: string;
-  readonly uninstalledAt: string;
-}): Promise<{ readonly state: "uninstalled"; readonly installationId: string }> {
-  const uninstalledAt = z.iso.datetime().parse(request.uninstalledAt);
-  const manifest = await readManifest(request.runtimeRoot);
-  if (manifest.state !== "installed") throw new Error("Managed integration is not installed.");
-  await preflightTargets(manifest.targets, "expectedPost");
-  for (const target of [...manifest.targets].reverse()) {
-    if (target.kind === "guard") continue;
-    if (target.kind === "owned_directory") {
-      await rmdir(target.path);
-      continue;
-    }
-    if (target.before.state === "absent") {
-      await unlink(target.path);
-      continue;
+export interface ManagedIntegrationUninstallPreview {
+  readonly schemaVersion: 1;
+  readonly state: "uninstall_preview";
+  readonly dryRun: true;
+  readonly installationId: string;
+  readonly worker: { readonly action: "stop"; readonly label: string };
+  readonly targets: readonly {
+    readonly label: string;
+    readonly path: string;
+    readonly action: "remove" | "restore";
+  }[];
+  readonly observedDivergedTargetLabels: readonly string[];
+  readonly preserves: readonly string[];
+}
+
+type UninstallStep = PlannedTarget & {
+  readonly backupPath?: string;
+  readonly action: "remove" | "restore";
+};
+
+/** What uninstall does to each owned target, in the order it does it. */
+function uninstallSteps(manifest: OwnershipManifest): readonly UninstallStep[] {
+  return [...manifest.targets].reverse().flatMap((target): UninstallStep[] => {
+    if (target.kind === "guard") return [];
+    if (target.kind === "owned_directory" || target.before.state === "absent") {
+      return [{ ...target, action: "remove" }];
     }
     if (target.before.state === "file" && target.backupPath !== undefined) {
-      const source = await readFile(target.backupPath);
-      await writeBufferAtomically(target.path, source, 0o600);
-      continue;
+      return [{ ...target, action: "restore" }];
     }
     throw new Error(`Unsupported owned uninstall state for ${target.label}.`);
+  });
+}
+
+async function installedManifest(runtimeRoot: string): Promise<OwnershipManifest> {
+  const manifest = await readManifest(runtimeRoot);
+  if (manifest.state !== "installed") throw new Error("Managed integration is not installed.");
+  return manifest;
+}
+
+export async function previewManagedIntegrationUninstall(request: {
+  readonly runtimeRoot: string;
+}): Promise<ManagedIntegrationUninstallPreview> {
+  const manifest = await installedManifest(request.runtimeRoot);
+  return {
+    schemaVersion: 1,
+    state: "uninstall_preview",
+    dryRun: true,
+    installationId: manifest.installationId,
+    worker: { action: "stop", label: workerLaunchAgentLabel },
+    targets: uninstallSteps(manifest).map(({ label, path, action }) => ({ label, path, action })),
+    observedDivergedTargetLabels: await divergedTargetLabels(manifest.targets),
+    preserves: ["vault_data", "runtime_data", "native_memory_data", "unrelated_integrations"]
+  };
+}
+
+export async function uninstallManagedIntegration(
+  request: {
+    readonly homeRoot: string;
+    readonly runtimeRoot: string;
+    readonly uninstalledAt: string;
+  },
+  worker: WorkerLaunchAgentControl
+): Promise<{
+  readonly state: "uninstalled";
+  readonly installationId: string;
+  readonly worker: { readonly state: "stopped" | "not_loaded" };
+}> {
+  const uninstalledAt = z.iso.datetime().parse(request.uninstalledAt);
+  const manifest = await installedManifest(request.runtimeRoot);
+  const steps = uninstallSteps(manifest);
+  await preflightTargets(manifest.targets, "expectedPost");
+  // Stop the Worker before its plist goes; a deleted plist does not unload a running job.
+  const stopped = await stopWorkerLaunchAgent(worker).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : "Unknown launchctl failure.";
+    throw new Error(`The MemStore Worker could not be stopped, so nothing was uninstalled: ${message}`);
+  });
+  for (const step of steps) {
+    if (step.kind === "owned_directory") {
+      await rmdir(step.path);
+    } else if (step.action === "remove") {
+      await unlink(step.path);
+    } else {
+      const source = await readFile(z.string().parse(step.backupPath));
+      await writeBufferAtomically(step.path, source, 0o600);
+    }
   }
   await writeManifest(request.runtimeRoot, {
     ...manifest,
     state: "uninstalled",
     uninstalledAt
   });
-  return { state: "uninstalled", installationId: manifest.installationId };
+  return {
+    state: "uninstalled",
+    installationId: manifest.installationId,
+    worker: { state: stopped.state }
+  };
 }
 
 function replaceMemorySetting(source: string, key: "generate_memories" | "use_memories", value: boolean): string {

@@ -11,6 +11,7 @@ Plans and applies installation of hooks, MCP configuration, worker launch settin
 - [setup.ts](setup.ts)
 - [managed.ts](managed.ts)
 - [codex-hook-state.ts](codex-hook-state.ts)
+- [worker-launch-agent.ts](worker-launch-agent.ts)
 
 ## Flow and collaborators
 
@@ -30,6 +31,8 @@ trust review; never fabricate a host-owned trusted hash to suppress that review.
 ## State and side effects
 
 Writes host configuration and managed files, and can control launch services. Tests must use isolated configuration roots, not the operator's real account.
+
+worker-launch-agent.ts holds the Worker job label and its launchctl access. `integration uninstall` boots the Worker job out (`launchctl bootout gui/<uid>/<label>`; a job that is not loaded counts as stopped) after the owned targets pass their pre-check and before it removes or restores any of them, so a deleted plist never leaves a Worker running; if the job cannot be stopped, nothing is removed. `uninstallManagedIntegration` takes the launchctl access as a required argument. The real Worker job uses the same label as any test installation, so tests and evidence scripts pass a fake and never reach launchctl. `integration uninstall --preview` reads the ownership manifest and lists the Worker stop and every target apply removes or restores (including the `memstore` CLI wrapper), in apply order, together with targets that have diverged and would make apply refuse.
 
 ## Invariants and change risks
 

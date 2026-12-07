@@ -24,9 +24,9 @@ import {
   repairManagedIntegration,
   previewNativeMemoryCutover
 } from "./managed.js";
+import { systemWorkerLaunchAgentControl, workerLaunchAgentLabel } from "./worker-launch-agent.js";
 
 const execFileAsync = promisify(execFile);
-const launchAgentLabel = "com.leonyuanyaoyao.memstore.worker";
 
 export type FriendlySetupMode = "active" | "shadow";
 
@@ -540,7 +540,7 @@ export async function previewFriendlySetup(
     homeRoot,
     "Library",
     "LaunchAgents",
-    `${launchAgentLabel}.plist`
+    `${workerLaunchAgentLabel}.plist`
   );
   const preview: FriendlySetupPreview = {
     schemaVersion: 1,
@@ -634,23 +634,14 @@ async function waitForForeground(
   return false;
 }
 
-async function launchAgentLoaded(service: string): Promise<boolean> {
-  try {
-    await execFileAsync("/bin/launchctl", ["print", service]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function activateLaunchAgent(path: string): Promise<"bootstrapped" | "restarted"> {
   const uid = process.getuid?.();
   if (uid === undefined) {
     throw new MemStoreCommandError("setup_launch_agent_failed", "Cannot determine the current macOS user ID.");
   }
   const domain = `gui/${String(uid)}`;
-  const service = `${domain}/${launchAgentLabel}`;
-  const loaded = await launchAgentLoaded(service);
+  const service = `${domain}/${workerLaunchAgentLabel}`;
+  const loaded = await systemWorkerLaunchAgentControl.isLoaded(service);
   if (!loaded) await execFileAsync("/bin/launchctl", ["bootstrap", domain, path]);
   await execFileAsync("/bin/launchctl", ["kickstart", "-k", service]);
   return loaded ? "restarted" : "bootstrapped";

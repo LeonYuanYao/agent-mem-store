@@ -281,10 +281,16 @@ async function exerciseManagedIntegration() {
     const afterRehearsalConfig = await readFile(join(codexRoot, "config.toml"), "utf8");
     const afterRehearsalHooks = await readFile(join(codexRoot, "hooks.json"), "utf8");
     const repair = await repairManagedIntegration(request);
+    // The temporary installation never bootstrapped a Worker, and the real Worker job shares its
+    // label, so this exercise must not reach launchctl.
     const uninstalled = await uninstallManagedIntegration({
       homeRoot,
       runtimeRoot,
       uninstalledAt: new Date().toISOString()
+    }, {
+      isLoaded: () => Promise.resolve(false),
+      bootout: () => Promise.reject(new Error("The Gate 5 exercise must not boot out a Worker.")),
+      userId: () => 0
     });
     return {
       installationId: installed.installationId,

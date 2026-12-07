@@ -762,3 +762,30 @@ test("integration upgrade --preview uses the request recorded at installation fr
     installedAt: "2026-09-02T08:20:00.000Z"
   }))).rejects.toThrow(/diverged from its ownership manifest/u);
 });
+
+test("integration uninstall --preview lists the CLI wrapper and the Worker stop", async () => {
+  const data = await installedFixture("shadow");
+  const elsewhere = join(data.root, "elsewhere");
+  await mkdir(elsewhere);
+
+  const execution = await runInstalledCli(["integration", "uninstall", "--preview", "--json"], {
+    cwd: elsewhere,
+    env: { HOME: elsewhere, MEMSTORE_RUNTIME_ROOT: data.runtimeRoot }
+  });
+  const output = JSON.parse(execution.stdout) as {
+    ok: boolean;
+    result: {
+      dryRun: boolean;
+      worker: { action: string };
+      targets: { label: string; path: string; action: string }[];
+    };
+  };
+
+  expect(output).toMatchObject({ ok: true, result: { dryRun: true, worker: { action: "stop" } } });
+  expect(output.result.targets).toContainEqual({
+    label: "memstore_cli",
+    path: join(data.homeRoot, ".local", "bin", "memstore"),
+    action: "remove"
+  });
+  await expect(access(join(data.homeRoot, ".local", "bin", "memstore"))).resolves.toBeUndefined();
+});

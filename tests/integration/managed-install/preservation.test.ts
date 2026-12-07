@@ -10,10 +10,33 @@ import {
   applyManagedIntegration,
   applyManagedIntegrationUpgrade,
   previewManagedIntegration,
+  previewManagedIntegrationUninstall,
   previewManagedIntegrationUpgrade,
   repairManagedIntegration,
   uninstallManagedIntegration
 } from "../../../src/integration/managed.js";
+import type { WorkerLaunchAgentControl } from "../../../src/integration/worker-launch-agent.js";
+
+const workerService = "gui/501/com.leonyuanyaoyao.memstore.worker";
+
+/** Stands in for launchctl; the real Worker job shares the label, so tests must never reach it. */
+function fakeWorker(options: { readonly loaded: boolean; readonly bootout?: () => Promise<void> }) {
+  const calls: string[] = [];
+  let loaded = options.loaded;
+  const control: WorkerLaunchAgentControl = {
+    isLoaded: (service) => {
+      calls.push(`print ${service}`);
+      return Promise.resolve(loaded);
+    },
+    bootout: async (service) => {
+      calls.push(`bootout ${service}`);
+      await (options.bootout ?? (() => Promise.resolve()))();
+      loaded = false;
+    },
+    userId: () => 501
+  };
+  return { calls, control };
+}
 
 const roots: string[] = [];
 const execFileAsync = promisify(execFile);
@@ -291,8 +314,8 @@ test("preview is mutation-free and install, repair, and uninstall preserve unrel
     homeRoot: data.homeRoot,
     runtimeRoot: data.runtimeRoot,
     uninstalledAt: "2026-08-08T12:10:00.000Z"
-  });
-  expect(uninstalled.state).toBe("uninstalled");
+  }, fakeWorker({ loaded: false }).control);
+  expect(uninstalled).toMatchObject({ state: "uninstalled", worker: { state: "not_loaded" } });
   expect(await readFile(data.configPath, "utf8")).toBe(data.configSource);
   expect(await readFile(data.hooksPath, "utf8")).toBe(beforeHooks);
   expect((await lstat(data.hooksPath)).isSymbolicLink()).toBe(true);
@@ -337,8 +360,75 @@ test("a first installation creates a missing Codex Hooks document and uninstall 
     homeRoot: data.homeRoot,
     runtimeRoot: data.runtimeRoot,
     uninstalledAt: "2026-09-02T05:05:00.000Z"
-  });
+  }, fakeWorker({ loaded: false }).control);
   await expect(lstat(data.hooksPath)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("uninstall stops the Worker before removing its plist and its preview lists every removal", async () => {
+  const data = await fixture();
+  const request = {
+    ...data,
+    lunaCodexHome: join(data.homeRoot, ".codex"),
+    codexExecutable: "/opt/homebrew/bin/codex",
+    embeddingModelDirectory: join(data.runtimeRoot, "models", "e5-base-q8"),
+    installedAt: "2026-09-02T05:10:00.000Z"
+  };
+  await applyManagedIntegration(request, await previewManagedIntegration(request));
+  const launchAgentPath = join(
+    data.homeRoot,
+    "Library",
+    "LaunchAgents",
+    "com.leonyuanyaoyao.memstore.worker.plist"
+  );
+  const cliPath = join(data.homeRoot, ".local", "bin", "memstore");
+  const uninstallRequest = {
+    homeRoot: data.homeRoot,
+    runtimeRoot: data.runtimeRoot,
+    uninstalledAt: "2026-09-02T05:15:00.000Z"
+  };
+
+  const preview = await previewManagedIntegrationUninstall({ runtimeRoot: data.runtimeRoot });
+  expect(preview).toMatchObject({
+    state: "uninstall_preview",
+    dryRun: true,
+    worker: { action: "stop", label: "com.leonyuanyaoyao.memstore.worker" },
+    observedDivergedTargetLabels: []
+  });
+  expect(preview.targets).toContainEqual({ label: "memstore_cli", path: cliPath, action: "remove" });
+  expect(preview.targets).toContainEqual({ label: "launch_agent", path: launchAgentPath, action: "remove" });
+  expect(preview.targets).toContainEqual({ label: "codex_config", path: data.configPath, action: "restore" });
+  const manifest = JSON.parse(await readFile(
+    join(data.runtimeRoot, "install", "ownership-manifest.json"),
+    "utf8"
+  )) as { targets: Array<{ label: string; kind: string }> };
+  expect(preview.targets.map((target) => target.label).sort()).toEqual(manifest.targets
+    .filter((target) => target.kind !== "guard")
+    .map((target) => target.label)
+    .sort());
+
+  const stuck = fakeWorker({
+    loaded: true,
+    bootout: () => Promise.reject(new Error("Boot-out failed: 5: Input/output error"))
+  });
+  await expect(uninstallManagedIntegration(uninstallRequest, stuck.control))
+    .rejects.toThrow(/Boot-out failed/u);
+  await expect(lstat(launchAgentPath)).resolves.toBeDefined();
+  await expect(lstat(cliPath)).resolves.toBeDefined();
+
+  let plistPresentAtBootout: boolean | undefined;
+  const worker = fakeWorker({
+    loaded: true,
+    bootout: async () => {
+      plistPresentAtBootout = await lstat(launchAgentPath).then(() => true, () => false);
+    }
+  });
+  const uninstalled = await uninstallManagedIntegration(uninstallRequest, worker.control);
+
+  expect(uninstalled).toMatchObject({ state: "uninstalled", worker: { state: "stopped" } });
+  expect(worker.calls).toEqual([`print ${workerService}`, `bootout ${workerService}`]);
+  expect(plistPresentAtBootout).toBe(true);
+  await expect(lstat(launchAgentPath)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(lstat(cliPath)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 test("upgrade safely adds the CLI to a legacy managed installation", async () => {

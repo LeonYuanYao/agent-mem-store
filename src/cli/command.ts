@@ -119,6 +119,7 @@ import {
   applyNativeMemoryCutover,
   managedIntegrationRequest,
   previewManagedIntegration,
+  previewManagedIntegrationUninstall,
   previewManagedIntegrationUpgrade,
   previewNativeMemoryCutover,
   recordedManagedRequest,
@@ -132,6 +133,7 @@ import {
   previewFriendlySetup,
   recordShadowModeAfterRollback
 } from "../integration/setup.js";
+import { systemWorkerLaunchAgentControl } from "../integration/worker-launch-agent.js";
 import { applyReviewAction, type ReviewAction } from "../review/actions.js";
 import { generateReviewInbox } from "../review/inbox.js";
 import {
@@ -340,16 +342,12 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
     });
   }
   if (action === "uninstall") {
-    if (parsed.values.preview) {
-      return previewResult(["owned_codex_hooks", "owned_mcp", "owned_skills", "owned_launch_agent", "owned_notifier"], {
-        preserves: ["vault_data", "runtime_data", "native_memory_data", "unrelated_integrations"]
-      });
-    }
+    if (parsed.values.preview) return previewManagedIntegrationUninstall({ runtimeRoot });
     return uninstallManagedIntegration({
       homeRoot,
-      runtimeRoot: runtimeRoot,
+      runtimeRoot,
       uninstalledAt: new Date().toISOString()
-    });
+    }, systemWorkerLaunchAgentControl);
   }
   if (action === "rehearse-cutover") {
     if (parsed.values.preview) {
@@ -379,7 +377,7 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
       );
     }
     return applyNativeMemoryCutover({
-      runtimeRoot: runtimeRoot,
+      runtimeRoot,
       preview,
       approvalDigest: parsed.values.gate,
       appliedAt: new Date().toISOString()
