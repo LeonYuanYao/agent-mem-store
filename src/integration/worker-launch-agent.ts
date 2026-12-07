@@ -5,6 +5,9 @@ const execFileAsync = promisify(execFile);
 
 export const workerLaunchAgentLabel = "com.leonyuanyaoyao.memstore.worker";
 
+/** `launchctl print` exit status for a service launchd does not know. */
+const launchctlServiceNotFound = 113;
+
 /** launchctl access for the Worker job. Tests inject a fake so they never reach the real job. */
 export interface WorkerLaunchAgentControl {
   readonly isLoaded: (service: string) => Promise<boolean>;
@@ -17,8 +20,11 @@ export const systemWorkerLaunchAgentControl: WorkerLaunchAgentControl = {
     try {
       await execFileAsync("/bin/launchctl", ["print", service]);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      // 113: launchd has no such service. Any other failure says nothing about the job, so it is not
+      // taken as "stopped" (uninstall would otherwise remove files under a running Worker).
+      if ((error as { readonly code?: unknown }).code === launchctlServiceNotFound) return false;
+      throw error;
     }
   },
   bootout: async (service) => {
@@ -27,6 +33,8 @@ export const systemWorkerLaunchAgentControl: WorkerLaunchAgentControl = {
   userId: () => {
     const uid = process.getuid?.();
     if (uid === undefined) throw new Error("Cannot determine the current macOS user ID.");
+    // The Worker runs in the installing user's GUI domain; root (sudo) would look in gui/0 and miss it.
+    if (uid === 0) throw new Error("Run this as the user who installed MemStore, not as root.");
     return uid;
   }
 };

@@ -10,8 +10,10 @@ ADR-0127 made Active the friendly default of `memstore setup`, with Shadow chose
 recorded no mode, so the documented upgrade switched it over: Codex native memory was turned off
 and MemStore injection on, without the user asking for either.
 
-Decision: without `--mode`, setup keeps the mode of an existing installation. An Active cutover
-that matches the Codex files, current or awaiting legacy adoption, stays Active. Otherwise setup
+Decision: without `--mode`, setup keeps the mode of an existing installation. Codex files that
+match an Active cutover stay Active. A cutover they no longer match (awaiting legacy adoption)
+also stays Active, unless Shadow was recorded after it: rolling back an adoption's cutover leaves
+the earlier cutover marked active, and the later choice wins. Otherwise setup
 uses the mode recorded in `<runtime>/install/setup.json`, which every apply writes before the
 Worker starts, so an Active setup whose Worker failed still resumes to Active. An installation
 with neither stays Shadow, and the preview says that `--mode active` switches it. A new

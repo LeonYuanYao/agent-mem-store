@@ -47,7 +47,6 @@ export async function runNextCandidateMaintenance(request: {
   const governanceRunId = z.string().min(1).parse(run.run_id);
   const windowStart = z.iso.datetime().parse(run.weekly_from);
   const windowEnd = z.iso.datetime().parse(run.coverage_through);
-  // Read before any change, so an unreadable policy leaves the run for a later iteration.
   const tombstoneDays = await loadCandidateTombstoneDays(request);
   const scheduled = await scheduleDueCandidateExpirations({
     runtimeRoot: request.runtimeRoot,

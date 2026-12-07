@@ -7,25 +7,24 @@ import type { CandidateState } from "./index.js";
 
 export const DEFAULT_CANDIDATE_TOMBSTONE_DAYS = 180;
 
-/** `retention.candidate_tombstone_days` from the Vault policy; the default when no policy exists. */
+/**
+ * `retention.candidate_tombstone_days` from the Vault policy. A missing, unreadable or newer
+ * (read-only) policy gives the default, which is what the Worker always used before the setting was
+ * read: candidate maintenance runs inside every Worker iteration, so a policy problem must not stop
+ * the work after it. `memstore doctor` reports the policy problem itself (`configuration`).
+ */
 export async function loadCandidateTombstoneDays(request: {
   readonly runtimeRoot: string;
   readonly vaultRoot: string;
 }): Promise<number> {
-  let configuration: Awaited<ReturnType<typeof loadConfiguration>>;
   try {
-    configuration = await loadConfiguration(request);
-  } catch (error) {
-    const code = typeof error === "object" && error !== null && "code" in error
-      ? error.code
-      : undefined;
-    if (code === "ENOENT") return DEFAULT_CANDIDATE_TOMBSTONE_DAYS;
-    throw error;
+    const configuration = await loadConfiguration(request);
+    return configuration.mode === "read_write"
+      ? configuration.policy.candidateTombstoneDays
+      : DEFAULT_CANDIDATE_TOMBSTONE_DAYS;
+  } catch {
+    return DEFAULT_CANDIDATE_TOMBSTONE_DAYS;
   }
-  if (configuration.mode !== "read_write") {
-    throw new Error("Candidate retention requires writable configuration.");
-  }
-  return configuration.policy.candidateTombstoneDays;
 }
 
 const candidateStateSchema = z.enum([

@@ -242,7 +242,11 @@ async function matchingActiveCutover(request: {
   readonly runtimeRoot: string;
   readonly configPath: string;
   readonly hooksPath: string;
-}): Promise<{ readonly state: "matching"; readonly manifestPath: string } | { readonly state: "diverged" } | undefined> {
+}): Promise<
+  | { readonly state: "matching"; readonly manifestPath: string; readonly appliedAt: string }
+  | { readonly state: "diverged"; readonly appliedAt: string }
+  | undefined
+> {
   const cutoverRoot = join(request.runtimeRoot, "cutover");
   const directories = await readdir(cutoverRoot, { withFileTypes: true }).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
@@ -277,9 +281,10 @@ async function matchingActiveCutover(request: {
     configSha256 === manifest.targetConfigSha256 &&
     hooksSha256 === manifest.targetHooksSha256
   );
+  // Candidates are newest first, so a diverged result carries the latest Active cutover's time.
   return matching === undefined
-    ? { state: "diverged" }
-    : { state: "matching", manifestPath: matching.manifestPath };
+    ? { state: "diverged", appliedAt: candidates[0]?.manifest.appliedAt ?? "" }
+    : { state: "matching", manifestPath: matching.manifestPath, appliedAt: matching.manifest.appliedAt };
 }
 
 async function requirePath(path: string, description: string): Promise<void> {
@@ -407,7 +412,8 @@ async function requireActiveMemoryBaseline(configPath: string): Promise<void> {
   }
 }
 
-async function resolveSetupMode(request: {
+/** Exported for tests. */
+export async function resolveSetupMode(request: {
   readonly requested: FriendlySetupMode | undefined;
   readonly existingInstallation: boolean;
   readonly homeRoot: string;
@@ -415,15 +421,26 @@ async function resolveSetupMode(request: {
 }): Promise<{ readonly mode: FriendlySetupMode; readonly modeSource: FriendlySetupModeSource }> {
   if (request.requested !== undefined) return { mode: request.requested, modeSource: "requested" };
   if (!request.existingInstallation) return { mode: "active", modeSource: "new_installation_default" };
-  // An Active cutover, current or awaiting legacy adoption, stays Active whatever was recorded.
   const cutover = await matchingActiveCutover({
     runtimeRoot: request.runtimeRoot,
     configPath: join(request.homeRoot, ".codex", "config.toml"),
     hooksPath: await resolvedHooksPath(request.homeRoot)
   });
-  if (cutover !== undefined) return { mode: "active", modeSource: "existing_active" };
+  // With an Active cutover in place an unreadable record is moot: the cutover decides.
+  let record: SetupRecord | undefined;
+  try {
+    record = await readSetupRecord(request.runtimeRoot);
+  } catch (error) {
+    if (cutover === undefined) throw error;
+  }
+  // Codex files that match an Active cutover are Active. A cutover the files no longer match stays
+  // Active (legacy adoption) unless the user chose Shadow after it: a rollback records Shadow, and an
+  // earlier cutover from before an adoption stays marked active after the adoption's own is rolled back.
+  if (cutover?.state === "matching" || (cutover !== undefined &&
+      (record?.requestedMode !== "shadow" || Date.parse(record.recordedAt) < Date.parse(cutover.appliedAt)))) {
+    return { mode: "active", modeSource: "existing_active" };
+  }
   // A recorded Active request without a cutover is an interrupted Active setup: resume it.
-  const record = await readSetupRecord(request.runtimeRoot);
   return record === undefined
     ? { mode: "shadow", modeSource: "existing_shadow" }
     : { mode: record.requestedMode, modeSource: "recorded" };

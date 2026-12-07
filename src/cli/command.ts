@@ -284,6 +284,30 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
       "Provide --runtime, or set MEMSTORE_RUNTIME_ROOT."
     );
   }
+  if (action === "rollback-cutover") {
+    // Needs only the cutover manifest, so it works even when the ownership manifest is damaged.
+    if (parsed.values.backup === undefined) {
+      throw new MemStoreCommandError(
+        "cutover_manifest_required",
+        "integration rollback-cutover requires --backup with the Cutover manifest path."
+      );
+    }
+    const rollback = await rollbackNativeMemoryCutover({
+      manifestPath: resolve(parsed.values.backup),
+      rolledBackAt: new Date().toISOString()
+    });
+    // Rolling back means the user wants Shadow; a later setup rerun must not switch Codex over again.
+    // The Codex files are already restored, so a setup record that cannot be updated is only reported.
+    try {
+      const recordedShadow = await recordShadowModeAfterRollback(resolve(runtimeValue));
+      return { ...rollback, ...(recordedShadow ? { recordedSetupMode: "shadow" } : {}) };
+    } catch (error) {
+      return {
+        ...rollback,
+        setupRecordWarning: `${error instanceof Error ? error.message : "The setup record could not be updated."} Pass --mode shadow when rerunning setup.`
+      };
+    }
+  }
   // An existing installation supplies the values it recorded for anything not given explicitly.
   const recorded = await recordedManagedRequest(resolve(runtimeValue));
   const vaultValue = parsed.values.vault ?? process.env.MEMSTORE_VAULT_ROOT ?? recorded?.vaultRoot;
@@ -382,21 +406,6 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
       approvalDigest: parsed.values.gate,
       appliedAt: new Date().toISOString()
     });
-  }
-  if (action === "rollback-cutover") {
-    if (parsed.values.backup === undefined) {
-      throw new MemStoreCommandError(
-        "cutover_manifest_required",
-        "integration rollback-cutover requires --backup with the Cutover manifest path."
-      );
-    }
-    const rollback = await rollbackNativeMemoryCutover({
-      manifestPath: resolve(parsed.values.backup),
-      rolledBackAt: new Date().toISOString()
-    });
-    // Rolling back means the user wants Shadow; a later setup rerun must not switch Codex over again.
-    const recordedShadow = await recordShadowModeAfterRollback(runtimeRoot);
-    return { ...rollback, ...(recordedShadow ? { recordedSetupMode: "shadow" } : {}) };
   }
   throw new MemStoreCommandError("unknown_command", "Use integration prepare-model, preview, install, upgrade, repair, uninstall, rehearse-cutover, cutover, or rollback-cutover.");
 }
@@ -1720,7 +1729,8 @@ Run ./install.sh --help from a checkout for prerequisites and examples.
 async function run(arguments_: readonly string[]): Promise<void> {
   const command = arguments_[0];
   // Subcommands parse their options strictly, so `--help` after one would be an unknown option.
-  if (command === undefined || command === "help" || arguments_.includes("--help") || arguments_.includes("-h")) {
+  const options = arguments_.includes("--") ? arguments_.slice(0, arguments_.indexOf("--")) : arguments_;
+  if (command === undefined || command === "help" || options.includes("--help") || options.includes("-h")) {
     process.stdout.write(helpText);
     return;
   }

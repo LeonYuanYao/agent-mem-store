@@ -28,7 +28,9 @@ Mutates candidate/evidence/verification rows and can write promoted canonical Ma
 An expired Candidate keeps a body-free tombstone for `retention.candidate_tombstone_days`
 (Vault policy, default 180) before it is deleted; `loadCandidateTombstoneDays` in
 [retention.ts](retention.ts) reads it, and the weekly candidate maintenance passes it
-to `expireDueCandidates`. A changed value applies to Candidates expired afterwards.
+to `expireDueCandidates`. A changed value applies to Candidates expired afterwards. A missing,
+unreadable or newer (read-only) policy gives the default, so a policy problem never stops the
+Worker iteration that runs candidate maintenance.
 
 Candidates may carry a versioned retention assessment from extraction. Promotion
 copies it into the semantic-input-bound Runtime cache without another model call.

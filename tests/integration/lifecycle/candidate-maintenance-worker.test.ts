@@ -96,6 +96,30 @@ test("completed weekly governance durably runs candidate retention exactly once"
   })).resolves.toEqual({ state: "empty" });
 });
 
+test.each([
+  ["written by a newer MemStore", (policy: string) => policy.replace(/^schema_version = 1$/mu, "schema_version = 2")],
+  ["unparseable", () => "this is not = = toml"]
+])("a policy that is %s leaves Candidate tombstones at the default and the Worker going", async (_case, rewrite) => {
+  const root = await mkdtemp(join(tmpdir(), "memstore-candidate-tombstone-fallback-"));
+  roots.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const vaultRoot = join(root, "vault");
+  await initializeMemStore({ runtimeRoot, vaultRoot, preview: false });
+  const policyPath = join(vaultRoot, "_MemStore", "policy.toml");
+  await writeFile(policyPath, rewrite(await readFile(policyPath, "utf8")));
+  await seedDueCandidate(runtimeRoot);
+
+  await expect(runNextCandidateMaintenance({
+    runtimeRoot,
+    vaultRoot,
+    now: "2026-08-10T11:00:01.000Z"
+  })).resolves.toMatchObject({ state: "completed", expiredCandidateCount: 1 });
+  await expect(inspectCandidate(runtimeRoot, "mscandidate_due")).resolves.toMatchObject({
+    state: "expired",
+    tombstone: { deleteAfter: "2027-02-06T11:00:01.000Z" }
+  });
+});
+
 test("expired Candidate tombstones last retention.candidate_tombstone_days from the Vault policy", async () => {
   const root = await mkdtemp(join(tmpdir(), "memstore-candidate-tombstone-days-"));
   roots.push(root);

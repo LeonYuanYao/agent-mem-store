@@ -16,7 +16,8 @@ import { afterEach, expect, test } from "vitest";
 
 import {
   applyFriendlySetup,
-  previewFriendlySetup
+  previewFriendlySetup,
+  resolveSetupMode
 } from "../../src/integration/setup.js";
 import {
   managedIntegrationRequest,
@@ -701,6 +702,54 @@ test("an Active installation stays Active, refuses --mode shadow, and keeps Shad
     modeSource: "recorded",
     cutover: { action: "keep_shadow" }
   });
+});
+
+test("a Shadow choice recorded after an Active cutover the files no longer match wins; an older one does not", async () => {
+  const data = await installedFixture("active");
+  const setupRecordPath = join(data.runtimeRoot, "install", "setup.json");
+  const resolve = () => resolveSetupMode({
+    requested: undefined,
+    existingInstallation: true,
+    homeRoot: data.homeRoot,
+    runtimeRoot: data.runtimeRoot
+  });
+  const recordShadow = (recordedAt: string) => writeFile(setupRecordPath,
+    `${JSON.stringify({ schemaVersion: 1, requestedMode: "shadow", recordedAt })}\n`);
+
+  // While the Codex files match the cutover, the installation is Active whatever was recorded.
+  await recordShadow("2099-01-01T00:00:00.000Z");
+  expect(await resolve()).toEqual({ mode: "active", modeSource: "existing_active" });
+
+  // Once they diverge (an adoption or a rollback changed them), the later recorded choice decides.
+  const configPath = join(data.homeRoot, ".codex", "config.toml");
+  await writeFile(configPath, `${await readFile(configPath, "utf8")}\n# changed after the cutover\n`);
+  expect(await resolve()).toEqual({ mode: "shadow", modeSource: "recorded" });
+  await recordShadow("2000-01-01T00:00:00.000Z");
+  expect(await resolve()).toEqual({ mode: "active", modeSource: "existing_active" });
+
+  // With a cutover in place an unreadable record does not block the rerun.
+  await writeFile(setupRecordPath, "not json");
+  expect(await resolve()).toEqual({ mode: "active", modeSource: "existing_active" });
+});
+
+test("rollback-cutover works when the ownership manifest is damaged", async () => {
+  const data = await installedFixture("active");
+  const rollbackManifestPath = data.installed.cutover.rollbackManifestPath;
+  if (rollbackManifestPath === null) throw new Error("Active fixture has no cutover manifest.");
+  await writeFile(join(data.runtimeRoot, "install", "ownership-manifest.json"), "{ damaged");
+  await writeFile(join(data.runtimeRoot, "install", "setup.json"), "not json");
+
+  const execution = await execFileAsync("pnpm", [
+    "exec", "tsx", "src/cli/main.ts", "integration", "rollback-cutover",
+    "--backup", rollbackManifestPath,
+    "--home", data.homeRoot,
+    "--vault", data.vaultRoot,
+    "--runtime", data.runtimeRoot,
+    "--json"
+  ], { cwd: process.cwd(), encoding: "utf8" });
+  const result = (JSON.parse(execution.stdout) as { result: Record<string, unknown> }).result;
+  expect(result).toMatchObject({ state: "rolled_back" });
+  expect(result.setupRecordWarning).toContain("--mode shadow");
 });
 
 async function runInstalledCli(
