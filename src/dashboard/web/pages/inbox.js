@@ -123,7 +123,7 @@ function describeAccept(preview, rule, request) {
 function rulesSection(rules, app) {
   return panel({
     title: "规则提议",
-    hint: `${num(rules.length)} 条 · Dreaming 从你的原话或纠正里看出的规则，记住后成为你的手写记忆`,
+    hint: `${num(rules.length)} 条。2026-12-03 之前 Dreaming 从你的原话里看出的规则，之后不再产生，也不计入侧栏数字；记住后成为你的手写记忆，不处理也不影响注入。`,
     flush: true,
     body: h("div", { class: "care-items" }, rules.map((rule) => ruleCard(rule, app)))
   });
@@ -230,12 +230,13 @@ export default async function render({ root, app }) {
   app.setTitle("待处理");
   await load(root, () => app.api.get("/api/inbox"), (inbox) => {
     const total = inbox.rules.length + inbox.instructions.length + inbox.reviewDue.length + inbox.parseErrors.length + inbox.conflicts.length;
-    app.setTitle("待处理", total ? `${num(total)} 项等你处理` : "");
+    const needed = total - inbox.rules.length;
+    app.setTitle("待处理", needed ? `${num(needed)} 项等你处理` : inbox.rules.length ? "没有必须处理的事" : "");
     if (!total) {
       return panel({ body: h("div", { class: "care-calm" },
         icon("check", "care-calm__icon"),
         empty("没有需要处理的事",
-          "规则提议和全局指令建议在每晚 Dreaming 之后出现；待复核的记忆、无法读取的记忆文件和冲突一出现也会列在这里，侧栏的“待处理”会显示数量。")) });
+          "全局指令建议在每晚 Dreaming 之后出现；待复核的记忆、无法读取的记忆文件和冲突一出现也会列在这里，侧栏的“待处理”会显示数量。")) });
     }
     return [
       inbox.rules.length ? rulesSection(inbox.rules, app) : null,

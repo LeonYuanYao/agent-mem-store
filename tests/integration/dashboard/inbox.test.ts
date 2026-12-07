@@ -123,7 +123,7 @@ describe("inbox API", () => {
     // Conflicts stay body-free.
     expect(JSON.stringify(result.conflicts)).not.toContain("SECRET-BODY-TEXT");
 
-    expect(await summary()).toEqual({ total: 7, rules: 2, instructions: 1, reviewDue: 1, parseErrors: 1, conflicts: 2 });
+    expect(await summary()).toEqual({ total: 5, rules: 2, instructions: 1, reviewDue: 1, parseErrors: 1, conflicts: 2 });
   });
 
   test("accepting a rule previews without writing, then writes a Human-authored Memory", async () => {
@@ -150,7 +150,7 @@ describe("inbox API", () => {
       database.close();
     }
     expect((await inbox()).rules.map((rule) => rule.id)).toEqual([ruleDrop.id]);
-    expect(await summary()).toMatchObject({ total: 6, rules: 1 });
+    expect(await summary()).toMatchObject({ total: 5, rules: 1 });
 
     // A closed suggestion cannot be accepted again.
     const again = await callDashboard(server, `/api/rules/${ruleKeep.id}/accept`, { body: { apply: false } });

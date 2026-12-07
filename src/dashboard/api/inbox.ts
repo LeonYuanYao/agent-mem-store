@@ -149,7 +149,9 @@ function counts(items: InboxItems) {
     parseErrors: items.parseErrors.length,
     conflicts: items.conflicts.length
   };
-  return { total: Object.values(summary).reduce((sum, value) => sum + value, 0), ...summary };
+  // Rule suggestions are history: dreaming stopped proposing them on 2026-12-03 (ADR-0193) and the
+  // user chose to leave the remaining ones as they are, so they are listed but do not raise the badge.
+  return { total: summary.instructions + summary.reviewDue + summary.parseErrors + summary.conflicts, ...summary };
 }
 
 /** Maps "not found" from the operations to 404; other command errors stay 422. */
