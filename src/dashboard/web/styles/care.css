@@ -1,1 +1,141 @@
-/* Page styles for the care area. Build on the tokens and components in /styles.css. */
+/* Page styles for the care area: projects, one project, pending items (inbox) and system health.
+   Builds on the tokens and components in /styles.css. */
+
+/* ---------- Shared bits ---------- */
+
+.care-note { padding: 10px 18px 14px; color: var(--ink-3); font-size: var(--step--1); border-top: 1px solid var(--line); }
+.care-sub { display: block; color: var(--ink-3); font-size: var(--step--1); }
+.care-path { font-family: var(--font-code); font-size: var(--step--1); color: var(--ink-2); overflow-wrap: anywhere; }
+.care-command {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 6px 6px 6px 10px; border-radius: var(--radius-s); background: var(--surface-2);
+  font-family: var(--font-code); font-size: var(--step--1); color: var(--ink);
+}
+.care-command code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: inherit; }
+
+.care-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--step--1); color: var(--ink-2); cursor: pointer; user-select: none; }
+.care-toggle input { margin: 0; accent-color: var(--azurite); }
+
+/* Injection rate: number, a thin meter, then the counts. */
+.care-rate { display: grid; grid-template-columns: 3.2em 64px auto; align-items: center; gap: 8px; white-space: nowrap; }
+.care-rate__value { text-align: right; color: var(--ink); }
+.care-rate__count { color: var(--ink-3); font-size: var(--step--1); }
+.care-meter { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.care-meter__fill { display: block; height: 100%; border-radius: 3px; background: var(--azurite); }
+
+/* ---------- Projects table ---------- */
+
+.care-projects td { vertical-align: middle; }
+.care-project { min-width: 220px; max-width: 360px; }
+.care-project__name { display: block; font-weight: 600; color: var(--ink); }
+.care-project__root { display: block; color: var(--ink-3); font-size: var(--step--1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.care-project__more { font-family: var(--font-ui); }
+.care-mix { width: 22%; min-width: 140px; }
+.care-mix .proportion { height: 10px; }
+.care-dream { display: inline-flex; align-items: center; gap: 8px; color: inherit; white-space: nowrap; }
+.care-dream:hover { text-decoration: none; }
+.care-dream:hover .chip { box-shadow: inset 0 0 0 1px currentColor; }
+/* Narrow windows: the counts move into the tooltip so every column stays visible without scrolling. */
+@media (max-width: 1280px) {
+  .care-projects th, .care-projects td { padding-left: 8px; padding-right: 8px; }
+  .care-project { min-width: 160px; max-width: 240px; }
+  .care-mix { width: 15%; min-width: 90px; }
+  .care-rate { grid-template-columns: 3.2em 44px; }
+  .care-rate__count { display: none; }
+}
+
+/* ---------- One project ---------- */
+
+.care-header { display: flex; flex-direction: column; gap: 16px; }
+.care-roots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.care-roots li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+
+/* Recent-work notes as a quiet timeline: a hairline with small azurite stops. */
+.care-timeline { list-style: none; margin: 0; padding: 0 0 0 18px; position: relative; display: flex; flex-direction: column; gap: 16px; }
+.care-timeline::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 1px; background: var(--line); }
+.care-timeline__item { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.care-timeline__item::before {
+  content: ""; position: absolute; left: -18px; top: 6px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--surface); box-shadow: inset 0 0 0 2px var(--azurite);
+}
+.care-timeline__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: var(--step--1); color: var(--ink-2); }
+.care-timeline__text { max-width: none; font-size: var(--step-0); line-height: 1.7; color: var(--ink); }
+
+/* Dreaming runs: one dense row per run. */
+.care-runs { display: flex; flex-direction: column; }
+.care-run {
+  display: grid; grid-template-columns: 88px auto minmax(0, 1fr); align-items: center; gap: 10px;
+  padding: 9px 18px; border-top: 1px solid var(--line); color: inherit; font-size: var(--step--1);
+}
+.care-run:first-child { border-top: 0; }
+.care-run:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); text-decoration: none; }
+.care-run__date { color: var(--ink); font-size: var(--step-0); }
+.care-run__note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.care-run__error { font-family: var(--font-code); color: var(--cinnabar); }
+/* charts.js renders the fill as an inline span; make it a box so width and height apply. */
+.care-cats .hbar__fill { display: block; }
+.care-timeline-panel .btn { align-self: flex-start; }
+
+/* ---------- Pending items (inbox) ---------- */
+
+.care-items { display: flex; flex-direction: column; }
+.care-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 24px; align-items: start;
+  padding: 14px 18px; border-top: 1px solid var(--line);
+}
+.care-item:first-child { border-top: 0; }
+.care-item__main { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.care-item__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; color: var(--ink-3); font-size: var(--step--1); }
+.care-item__id { color: var(--ink-3); font-size: var(--step--1); }
+.care-item__actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.care-item__actions .segmented__item { height: 26px; }
+.care-item__warn { color: color-mix(in srgb, var(--gamboge) 72%, var(--ink)); font-size: var(--step--1); }
+.care-item__detail { font-size: var(--step--1); color: var(--ink-2); }
+.care-item__detail summary { cursor: pointer; color: var(--ink-3); }
+.care-item__detail p { margin-top: 4px; white-space: pre-wrap; }
+.care-rule__text { font-size: var(--step-1); line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
+.care-rule__editor { min-height: 72px; font-size: var(--step-0); }
+.care-quote { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); font-size: var(--step-0); }
+
+.care-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.care-files li { display: flex; flex-direction: column; gap: 4px; }
+.care-files__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: var(--step--1); color: var(--ink-2); }
+
+.care-calm { display: flex; flex-direction: column; align-items: center; padding-top: 18px; }
+.care-calm__icon { width: 30px; height: 30px; stroke: var(--malachite); fill: none; stroke-width: 1.6; }
+.care-calm .empty { padding-top: 8px; max-width: 46ch; }
+
+@media (max-width: 960px) {
+  .care-item { grid-template-columns: minmax(0, 1fr); }
+  .care-item__actions { align-items: flex-start; }
+}
+.care-scope { display: inline-flex; align-items: center; gap: 6px; font-size: var(--step--1); color: var(--ink-3); }
+.care-scope__select { height: 26px; max-width: 220px; font-size: var(--step--1); }
+
+/* ---------- System health ---------- */
+
+.care-commands { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid var(--line); }
+.care-commands p { margin-top: 6px; }
+.care-command .btn { flex: none; }
+
+.care-checks { display: flex; flex-direction: column; }
+.care-check { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.care-check:first-child { border-top: 0; padding-top: 0; }
+.care-check .chip { justify-self: start; margin-top: 1px; }
+.care-check__main { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.care-check__name { font-weight: 600; color: var(--ink); display: flex; align-items: baseline; gap: 8px; }
+.care-check__code { font-weight: 400; color: var(--ink-3); font-size: var(--step--1); }
+.care-check__detail { color: var(--ink-2); font-size: var(--step--1); overflow-wrap: anywhere; }
+.care-check__recovery { color: var(--ink-3); font-size: var(--step--1); overflow-wrap: anywhere; }
+
+.care-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 28px; }
+.care-facts__group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.care-facts__title { font: 600 var(--step-0)/1.3 var(--font-display); color: var(--ink-2); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+@media (max-width: 1100px) { .care-facts { grid-template-columns: minmax(0, 1fr); } }
+
+.care-values { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
+.care-config td { vertical-align: middle; }
+.care-config .care-sub { font-family: var(--font-code); }
+.care-config-grid { align-items: start; }
+.care-storage-head { padding: 4px 18px 12px; border-bottom: 1px solid var(--line); }
+.care-check__detail--quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }

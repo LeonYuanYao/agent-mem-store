@@ -1,6 +1,253 @@
-// Placeholder; replaced by the page implementation.
-import { empty, panel } from "../lib/ui.js";
+// #/inbox — what needs the user: rule suggestions, instruction-file suggestions, memories due for review,
+// unreadable canonical files and conflicts. Sections render only when they have items.
 
-export default async function render({ root }) {
-  root.append(panel({ body: empty("这一页还在建设中") }));
+import { h } from "../lib/dom.js";
+import { CATEGORY_LABELS, ago, date, dateTime, label, num } from "../lib/format.js";
+import { button, chip, confirmAction, copyText, empty, icon, load, memoryList, panel, select } from "../lib/ui.js";
+import { shortPath } from "./projects.js";
+
+const REASON_LABELS = { explicit_user: "你的原话", recurring: "多次出现", confirmed: "已核实" };
+
+function memoryLink(app, memory) {
+  return h("a", { class: "ref", href: app.href(`/memory/${encodeURIComponent(memory.label)}`) }, memory.label);
+}
+
+function previewText(text) {
+  return h("div", { class: "preview-box care-quote" }, text);
+}
+
+/** After any write: report, refresh the sidebar badge, redraw the page. */
+function done(app, message, kind = "ok") {
+  app.toast(message, kind);
+  void app.refreshInbox();
+  app.rerender();
+}
+
+// ---------- 规则提议 ----------
+
+function ruleCard(rule, app) {
+  const state = { editing: false, scope: rule.scope };
+  const textNode = h("p", { class: "care-rule__text" }, rule.text);
+  const editor = h("textarea", { class: "textarea care-rule__editor", rows: 3, "aria-label": "改写规则", hidden: true }, rule.text);
+  const scopeControl = h("label", { class: "care-scope" }, "写成",
+    select([{ value: "project", label: `项目 · ${rule.projectName}` }, { value: "global", label: "全局" }],
+      state.scope, (value) => { state.scope = value; }, { class: "select care-scope__select", "aria-label": "写成哪个作用域的记忆" }));
+
+  const currentText = () => (state.editing ? editor.value.trim() : rule.text);
+  const body = () => {
+    const text = currentText();
+    return {
+      ...(text !== rule.text ? { text } : {}),
+      ...(state.scope !== rule.scope ? { scope: state.scope } : {})
+    };
+  };
+  const editButton = button("改写", () => {
+    state.editing = !state.editing;
+    editor.hidden = !state.editing;
+    textNode.hidden = state.editing;
+    editButton.lastChild.textContent = state.editing ? "用原文" : "改写";
+    if (state.editing) editor.focus();
+    else editor.value = rule.text;
+  }, { small: true, variant: "ghost" });
+
+  const accept = () => {
+    if (!currentText()) {
+      app.toast("规则文字不能为空", "error");
+      return;
+    }
+    const request = body();
+    confirmAction({
+      title: "记住这条规则",
+      confirmLabel: "记住",
+      preview: () => app.api.post(`/api/rules/${encodeURIComponent(rule.id)}/accept`, { ...request, apply: false }),
+      describe: (preview) => describeAccept(preview, rule, request),
+      apply: () => app.api.post(`/api/rules/${encodeURIComponent(rule.id)}/accept`, { ...request, apply: true }),
+      onDone: (result) => {
+        const outcome = result.remember?.state;
+        if (result.state === "accepted") done(app, result.memoryLabel ? `已记住，写成手写记忆 ${result.memoryLabel}` : "已记住，写成你的手写记忆");
+        else if (outcome === "conflict") done(app, "和已有的手写记忆说法不一致，没有写入；冲突已列在本页下方，提议仍保留", "error");
+        else if (outcome === "blocked_secret" || outcome === "quarantined") done(app, "这段文字含敏感信息，没有写入。改写去掉敏感内容后再试", "error");
+        else done(app, `没有写入（${outcome ?? "未知原因"}），提议仍保留`, "error");
+      }
+    });
+  };
+  const dismiss = () => confirmAction({
+    title: "不要这条规则",
+    confirmLabel: "不要",
+    danger: true,
+    preview: () => app.api.post(`/api/rules/${encodeURIComponent(rule.id)}/dismiss`, { apply: false }),
+    describe: (preview) => h("div", { class: "stack" },
+      h("p", null, preview.wouldDismiss
+        ? "这条提议会标记为“不要”，不写入记忆；Dreaming 之后也不会再提它。"
+        : `这条提议已经处理过（${preview.state}），不会有变化。`),
+      previewText(preview.text)),
+    apply: () => app.api.post(`/api/rules/${encodeURIComponent(rule.id)}/dismiss`, { apply: true }),
+    onDone: () => done(app, "已标记为不要")
+  });
+
+  return h("article", { class: "care-item" },
+    h("div", { class: "care-item__main" },
+      textNode,
+      editor,
+      rule.note ? h("p", { class: "care-item__warn" }, rule.note) : null,
+      rule.detail ? h("details", { class: "care-item__detail" }, h("summary", null, "细节"), h("p", null, rule.detail)) : null,
+      h("div", { class: "care-item__meta" },
+        rule.scope === "global" ? chip("建议全局", "info") : h("a", { class: "chip", href: app.href(`/project/${encodeURIComponent(rule.projectId)}`) }, rule.projectName),
+        rule.reason ? chip(label(REASON_LABELS, rule.reason)) : null,
+        h("span", { title: dateTime(rule.suggestedAt) }, `${ago(rule.suggestedAt)}提出`),
+        h("code", { class: "care-item__id", title: "命令行里用这个编号：memstore rules accept <编号>" }, rule.id))),
+    h("div", { class: "care-item__actions" },
+      scopeControl,
+      h("div", { class: "row" },
+        editButton,
+        button("不要", dismiss, { small: true, variant: "danger" }),
+        button("记住", accept, { small: true, variant: "primary", iconName: "check" }))));
+}
+
+function describeAccept(preview, rule, request) {
+  const remember = preview.remember ?? {};
+  const scopeText = preview.scope === "global" ? "全局（所有项目）" : `项目「${rule.projectName}」`;
+  const warnings = remember.warnings ?? [];
+  return h("div", { class: "stack" },
+    h("p", null, `将写成你的手写记忆，作用域：${scopeText}，按相关性注入。`),
+    previewText(preview.text),
+    request.text !== undefined ? h("p", { class: "muted small" }, "用的是你改写后的文字；提议会记下改写。") : null,
+    remember.existing_memory_id ? h("p", { class: "muted small" }, "已有一条相同的手写记忆，不会重复写入；这条提议会标记为已记住。") : null,
+    remember.would_accept === false || warnings.length
+      ? h("p", { class: "care-item__warn" }, warnings.some((warning) => warning.code === "secret" || warning.code === "private" || warning.code === "uncertain")
+        ? "这段文字看起来含敏感信息，可能不会写入。改写去掉敏感内容后再试。"
+        : "预览给出了警告，写入可能不成功。")
+      : null);
+}
+
+function rulesSection(rules, app) {
+  return panel({
+    title: "规则提议",
+    hint: `${num(rules.length)} 条 · Dreaming 从你的原话或纠正里看出的规则，记住后成为你的手写记忆`,
+    flush: true,
+    body: h("div", { class: "care-items" }, rules.map((rule) => ruleCard(rule, app)))
+  });
+}
+
+// ---------- 全局指令建议 ----------
+
+function instructionCard(suggestion, app) {
+  const dismiss = () => confirmAction({
+    title: "不再建议这条规则",
+    confirmLabel: "不再建议",
+    danger: true,
+    preview: () => app.api.post(`/api/instructions/${encodeURIComponent(suggestion.label)}/dismiss`, { apply: false }),
+    describe: (preview) => h("div", { class: "stack" },
+      h("p", null, preview.wouldDismiss
+        ? `以后不再建议把 ${preview.label} 写进全局指令文件。不会改动任何文件，记忆本身也不变。`
+        : `${preview.label} 已经不再建议，不会有变化。`),
+      preview.statement ? previewText(preview.statement) : null),
+    apply: () => app.api.post(`/api/instructions/${encodeURIComponent(suggestion.label)}/dismiss`, { apply: true }),
+    onDone: () => done(app, `不再建议 ${suggestion.label}`)
+  });
+  return h("article", { class: "care-item" },
+    h("div", { class: "care-item__main" },
+      h("p", { class: "care-rule__text" }, suggestion.statement),
+      suggestion.reason ? h("p", { class: "muted small" }, suggestion.reason) : null,
+      h("ul", { class: "care-files" }, suggestion.files.map((file) => h("li", null,
+        h("div", { class: "care-files__head" },
+          h("span", null, "写进 "),
+          h("code", { class: "care-path", title: file.path }, shortPath(file.path)),
+          file.mergeInto ? h("span", { class: "muted" }, `并入「${file.mergeInto}」`) : null),
+        h("div", { class: "care-command" },
+          h("code", null, file.text),
+          button("", () => copyText(file.text), { small: true, variant: "ghost", iconName: "copy", title: "复制这段文字" }))))),
+      h("div", { class: "care-item__meta" },
+        memoryLink(app, suggestion),
+        h("span", { title: dateTime(suggestion.firstSuggestedAt) }, `${ago(suggestion.firstSuggestedAt)}提出`))),
+    h("div", { class: "care-item__actions" },
+      button("不再建议", dismiss, { small: true, variant: "danger" })));
+}
+
+function instructionsSection(instructions, app) {
+  return panel({
+    title: "全局指令建议",
+    hint: "每个会话都适用、但不常被召回的规则，建议写进全局指令文件。MemStore 不会改这些文件；写入后下次判断会自动消失。",
+    flush: true,
+    body: h("div", { class: "care-items" }, instructions.map((suggestion) => instructionCard(suggestion, app)))
+  });
+}
+
+// ---------- 无法读取 / 冲突 ----------
+
+/** A canonical path relative to the Vault, as Obsidian shows it. */
+function vaultPath(path, vaultRoot) {
+  return vaultRoot && path.startsWith(`${vaultRoot}/`) ? path.slice(vaultRoot.length + 1) : shortPath(path);
+}
+
+function parseErrorsSection(parseErrors, app) {
+  return panel({
+    title: "无法读取的记忆文件",
+    hint: "目录里登记了这些记忆，但 Vault 里的文件缺失或格式不对，检索时会跳过它们。在 Obsidian 里修好文件，或运行 memstore doctor --deep 查看详情。",
+    flush: true,
+    body: h("div", { class: "table-wrap" }, h("table", { class: "table" },
+      h("thead", null, h("tr", null, h("th", null, "记忆"), h("th", null, "Vault 里的文件"), h("th", null, "问题"))),
+      h("tbody", null, parseErrors.map((entry) => h("tr", null,
+        h("td", { class: "nowrap" }, h("span", { class: "ref" }, entry.label), entry.lifecycle === "archived" ? h("span", { class: "care-sub" }, "已归档") : null),
+        h("td", null, h("span", { class: "care-path", title: entry.path }, vaultPath(entry.path, app.meta.vaultRoot))),
+        h("td", null, h("span", { class: "care-item__warn" }, entry.error === "canonical_file_missing" ? "文件不存在" : entry.error)))))))
+  });
+}
+
+function conflictRow(conflict, app) {
+  if (conflict.kind === "vault") {
+    return h("article", { class: "care-item" },
+      h("div", { class: "care-item__main" },
+        h("p", null, "写入 ", memoryLink(app, conflict.memory), " 时发现文件已被别处改动（例如同时在 Obsidian 里编辑），这次写入没有覆盖它。"),
+        h("div", { class: "care-item__meta" }, chip("文件冲突", "warn"), h("span", { title: dateTime(conflict.detectedAt) }, date(conflict.detectedAt)),
+          h("code", { class: "care-item__id" }, conflict.id))));
+  }
+  return h("article", { class: "care-item" },
+    h("div", { class: "care-item__main" },
+      h("p", null, "新的手写记忆 ", memoryLink(app, conflict.proposed), " 与 ",
+        conflict.conflicting.flatMap((memory, index) => [index ? "、" : null, memoryLink(app, memory)]), " 说法不一致。"),
+      h("div", { class: "care-command" }, h("code", null, `memstore review resolve-conflict ${conflict.id} --resolution keep-existing|adopt-new|distinguish`),
+        button("", () => copyText(`memstore review resolve-conflict ${conflict.id} --resolution `), { small: true, variant: "ghost", iconName: "copy", title: "复制命令" })),
+      h("div", { class: "care-item__meta" },
+        chip("手写记忆冲突", "bad"),
+        conflict.scope.kind === "global" ? chip("全局", "scope-global") : chip(conflict.scope.projectName),
+        chip(label(CATEGORY_LABELS, conflict.category)),
+        h("span", { title: dateTime(conflict.createdAt) }, date(conflict.createdAt)))));
+}
+
+function conflictsSection(conflicts, app) {
+  return panel({
+    title: "冲突",
+    hint: "需要你决定保留哪一条，或说明各自适用的情况",
+    flush: true,
+    body: h("div", { class: "care-items" }, conflicts.map((conflict) => conflictRow(conflict, app)))
+  });
+}
+
+// ---------- Page ----------
+
+export default async function render({ root, app }) {
+  app.setTitle("待处理");
+  await load(root, () => app.api.get("/api/inbox"), (inbox) => {
+    const total = inbox.rules.length + inbox.instructions.length + inbox.reviewDue.length + inbox.parseErrors.length + inbox.conflicts.length;
+    app.setTitle("待处理", total ? `${num(total)} 项等你处理` : "");
+    if (!total) {
+      return panel({ body: h("div", { class: "care-calm" },
+        icon("check", "care-calm__icon"),
+        empty("没有需要处理的事",
+          "规则提议和全局指令建议在每晚 Dreaming 之后出现；待复核的记忆、无法读取的记忆文件和冲突一出现也会列在这里，侧栏的“待处理”会显示数量。")) });
+    }
+    return [
+      inbox.rules.length ? rulesSection(inbox.rules, app) : null,
+      inbox.instructions.length ? instructionsSection(inbox.instructions, app) : null,
+      inbox.reviewDue.length ? panel({
+        title: "待复核的记忆",
+        hint: "有效性被标为待复核或失效的在用记忆。打开核对后修订或归档。",
+        flush: true,
+        body: memoryList(inbox.reviewDue)
+      }) : null,
+      inbox.parseErrors.length ? parseErrorsSection(inbox.parseErrors, app) : null,
+      inbox.conflicts.length ? conflictsSection(inbox.conflicts, app) : null
+    ];
+  });
 }
