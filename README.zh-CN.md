@@ -72,8 +72,8 @@ Active 模式会：
 `./install.sh --mode shadow --apply` 在切换之前停下：MemStore 照常采集和提炼，但不注入，
 Codex 原生记忆的设置保持原样。
 
-安装器管理的每个目标都记在 `<runtime>/install/ownership-manifest.json`，安装前已有的文件备份在
-`<runtime>/install/backups/`。装好后不要移动或删除这个仓库目录：命令、Hooks、MCP server、
+安装器管理的每个目标都记在 `<runtime>/install/ownership-manifest.json`，连同安装时用的各个路径；安装前已有的文件备份在
+`<runtime>/install/backups/`。`<runtime>/install/setup.json` 记录你要求的模式。装好后不要移动或删除这个仓库目录：命令、Hooks、MCP server、
 Skills 和 LaunchAgent 都指向它。给脚本用时加 `--json`：构建进度和错误输出到 stderr，成功时 stdout
 只有最终的 JSON 结果。
 
@@ -92,12 +92,13 @@ memstore status
 
 ```sh
 git pull
-./install.sh --apply                 # Shadow 安装：./install.sh --mode shadow --apply
-memstore dashboard restart           # 装了 dashboard 才需要
+./install.sh --apply
+memstore dashboard restart    # 装了 dashboard 才需要
 ```
 
-重跑安装器会重新构建程序、重启 Worker。要带上安装时用的模式：模式默认是 Active，Shadow 安装重跑时
-不加 `--mode shadow`，就会切换 Codex。Active 安装如果记录的切换状态和 Codex 文件仍然一致，重跑会更新
+重跑安装器会重新构建程序、重启 Worker。不加 `--mode` 时保持原来的模式：Active 仍是 Active，Shadow 仍是 Shadow
+（预览会提示加 `--mode active` 才会切换），Worker 没能启动而中断的 Active 安装会接着完成。对 Active 安装传
+`--mode shadow` 会被拒绝，要先回滚切换（见[卸载](#卸载)）。Active 安装如果记录的切换状态和 Codex 文件仍然一致，重跑会更新
 `memstore` 命令和通知程序，Hooks 和 Codex 配置保持不变。已经切换过、且 Hooks 和 MCP 配置符合当前约定的
 旧版安装，会被直接接管（`adopt_legacy_active_installation`），不重写它们；受管 Hooks 有未知改动时会拒绝。
 
@@ -109,11 +110,10 @@ Active 安装要先恢复 Codex，再删除受管目标：
 memstore integration rollback-cutover --backup "<runtime>/cutover/<id>/manifest.json"
 memstore integration uninstall --preview
 memstore integration uninstall
-launchctl bootout gui/$(id -u)/com.leonyuanyaoyao.memstore.worker
 ```
 
-卸载按清单删除或还原各个目标。它会删掉 Worker 的 plist，但不会停掉正在运行的 Worker，所以要执行
-最后一条命令。这两个 integration 命令会先检查要还原的文件是否仍和安装时记录的一致，被其他工具改过就停下；
+卸载先停掉 Worker，再按清单删除或还原各个目标；Worker 停不掉就什么也不删。预览会列出停止 Worker 这一步和每个要删除或还原的文件
+（包括 `~/.local/bin/memstore`），并标出被其他工具改过的目标。这两个 integration 命令会先检查要还原的文件是否仍和安装时记录的一致，被其他工具改过就停下；
 原始文件在 `<runtime>/install/backups/` 和 `<runtime>/cutover/` 里。Vault、Runtime 数据和 Codex
 原生记忆的数据都保持原样。
 
@@ -525,6 +525,7 @@ memstore project migrate-session --session-id THREAD_ID \
 | `memstore capacity corpus status\|preview\|apply` | 按容量归档 |
 | `memstore runtime backup --output PATH` | 备份 Runtime 数据库 |
 | `memstore portability readiness` | 迁移 Vault 前确认采集和 Worker 已暂停、没有未完成的任务 |
+| `memstore integration upgrade [--preview]` | 按安装时记录的路径，只更新 `memstore` 命令和通知程序 |
 
 ## 开发
 

@@ -87,7 +87,9 @@ Setup picks the single open Obsidian Vault, or the only registered one. With
 captures and learns but injects nothing, and Codex native memory settings stay as they are.
 
 Every target setup manages is recorded in `<runtime>/install/ownership-manifest.json`,
-and files that existed before are backed up under `<runtime>/install/backups/`.
+together with the paths it was installed with, and files that existed before are
+backed up under `<runtime>/install/backups/`. `<runtime>/install/setup.json` records
+the mode you asked for.
 Do not move or delete the clone afterwards: the command, Hooks, MCP server, Skills
 and LaunchAgent all point into it. Add `--json` for automation; build progress
 and errors go to stderr, and on success stdout carries only the final JSON result.
@@ -108,13 +110,15 @@ Hooks; `doctor --deep` reports Hooks that Codex has disabled or not yet reviewed
 
 ```sh
 git pull
-./install.sh --apply                 # a Shadow installation: ./install.sh --mode shadow --apply
-memstore dashboard restart           # only if you installed the dashboard
+./install.sh --apply
+memstore dashboard restart    # only if you installed the dashboard
 ```
 
-Rerunning the installer rebuilds the program and restarts the Worker. Pass the
-mode you installed with: the mode defaults to Active, so rerunning a Shadow
-installation without `--mode shadow` switches Codex over. On an Active
+Rerunning the installer rebuilds the program and restarts the Worker. Without
+`--mode` it keeps the installation's mode: Active stays Active, Shadow stays Shadow
+(the preview notes that `--mode active` switches it), and an Active setup whose
+Worker failed to start resumes. `--mode shadow` on an Active installation is
+refused; roll the switch-over back first (see [Uninstall](#uninstall)). On an Active
 installation whose recorded switch-over still matches the Codex files, the rerun
 refreshes the `memstore` command and the notifier and leaves the Hooks and Codex
 config alone. An older installation that already switched over, and whose Hooks
@@ -130,12 +134,12 @@ On an Active installation, restore Codex first, then remove the managed targets:
 memstore integration rollback-cutover --backup "<runtime>/cutover/<id>/manifest.json"
 memstore integration uninstall --preview
 memstore integration uninstall
-launchctl bootout gui/$(id -u)/com.leonyuanyaoyao.memstore.worker
 ```
 
-Uninstall removes or restores what the manifest lists. It deletes the Worker's
-plist without stopping a running Worker, hence the last command. Both integration
-commands first check that the files they restore still match what setup recorded,
+Uninstall stops the Worker, then removes or restores what the manifest lists; if the
+Worker cannot be stopped, nothing is removed. The preview lists the Worker stop and
+every file it would remove or restore, including `~/.local/bin/memstore`, and flags
+targets another tool has changed. Both integration commands first check that the files they restore still match what setup recorded,
 and stop if another tool has changed them since; the originals are in
 `<runtime>/install/backups/` and `<runtime>/cutover/`. The Vault, the Runtime data
 and Codex native memory data stay where they are.
@@ -653,6 +657,7 @@ Session bindings are JSON files under `<runtime>/state/session-projects/`.
 | `memstore capacity corpus status\|preview\|apply` | Capacity-based archiving |
 | `memstore runtime backup --output PATH` | Back up the Runtime database |
 | `memstore portability readiness` | Check that capture and the Worker are paused with no unfinished work, before moving the Vault |
+| `memstore integration upgrade [--preview]` | Refresh only the `memstore` command and the notifier, from the paths recorded at installation |
 
 ## Development
 

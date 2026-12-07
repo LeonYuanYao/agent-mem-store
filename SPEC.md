@@ -571,8 +571,11 @@ See [ADR-0038](./docs/adr/0038-use-progressive-explicit-recall-with-warnings.md)
   `hooks.json`, resolves absolute Node and Codex executables, verifies repository
   and notifier artifacts, and reports actionable prerequisite failures before
   managed writes.
-- Active injection is the friendly default and Shadow is explicit through
-  `--mode shadow`. Active preview requires explicit Codex native-memory boolean
+- Active injection is the friendly default for a new installation and Shadow is
+  explicit through `--mode shadow`. Without `--mode`, a rerun keeps the existing
+  installation's mode: an Active cutover stays Active, otherwise the mode recorded
+  in `<runtime>/install/setup.json` applies, and an installation with neither stays
+  Shadow (ADR-0196). Active preview requires explicit Codex native-memory boolean
   baselines; apply uses the existing reversible cutover and performs no native
   memory data read, import, move, or deletion.
 - Apply verifies or downloads the approved E5 artifact, applies the exact managed
