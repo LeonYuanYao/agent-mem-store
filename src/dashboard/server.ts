@@ -239,6 +239,8 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
   });
   const port = (server.address() as AddressInfo).port;
   hosts = allowedHosts(host, port);
+  // Warm the memory store so the first page view after login does not wait for every Vault file.
+  void context.store.all().catch(() => undefined);
   const displayHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host.includes(":") ? `[${host}]` : host;
   return {
     url: `http://${displayHost}:${String(port)}/`,

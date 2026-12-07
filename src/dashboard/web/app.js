@@ -230,6 +230,7 @@ async function start() {
     void render();
     window.scrollTo({ top: 0 });
   });
+  mount(pageNode, loading());
   await app.refreshMeta();
   void app.refreshInbox();
   void heartbeat();
