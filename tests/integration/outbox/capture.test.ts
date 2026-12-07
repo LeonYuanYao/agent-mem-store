@@ -8,6 +8,7 @@ import {
   inspectSensitivityFinding,
   readCapturedEvent
 } from "../../../src/capture/index.js";
+import { openRuntimeDatabase } from "../../../src/runtime/database.js";
 import {
   inspectSensitivityAssessment,
   summarizeSensitivityFindings
@@ -62,6 +63,60 @@ test("a Capture Event is durable and duplicate delivery is idempotent", async ()
     eventId: event.eventId
   });
   expect(stored).toEqual(event);
+});
+
+test("capturing an event records that its Project is in use", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memstore-capture-project-use-"));
+  temporaryDirectories.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const projectId = "msproj_123e4567-e89b-42d3-a456-426614174020";
+  const event = (index: number, eventProjectId: string) => ({
+    schemaVersion: 1 as const,
+    eventId: `msevent_123e4567-e89b-42d3-a456-42661417402${String(index)}`,
+    deduplicationKey: `codex:session-use:turn-${String(index)}:stop`,
+    agent: "codex" as const,
+    eventKind: "Stop" as const,
+    occurredAt: "2026-08-07T01:00:00.000Z",
+    projectId: eventProjectId,
+    sessionId: "session-use",
+    turnId: `turn-${String(index)}`,
+    payload: { assistantMessage: "Done." }
+  });
+  // The first capture creates the runtime; an unregistered Project is not an error.
+  await expect(captureEvent({ runtimeRoot, event: event(1, "msproj_123e4567-e89b-42d3-a456-426614174021") }))
+    .resolves.toMatchObject({ state: "captured" });
+  const stale = "2026-01-01T00:00:00.000Z";
+  const lastUsedAt = async (): Promise<unknown> => {
+    const database = await openRuntimeDatabase(runtimeRoot);
+    try {
+      return database.prepare("SELECT last_used_at FROM projects WHERE project_id = ?").get(projectId)?.last_used_at;
+    } finally {
+      database.close();
+    }
+  };
+  const database = await openRuntimeDatabase(runtimeRoot);
+  try {
+    database.prepare("INSERT INTO projects(project_id, display_name, created_at, last_used_at) VALUES (?, 'alpha', ?, ?)")
+      .run(projectId, stale, stale);
+  } finally {
+    database.close();
+  }
+
+  const before = new Date().toISOString();
+  await expect(captureEvent({ runtimeRoot, event: event(2, projectId) })).resolves.toMatchObject({ state: "captured" });
+  const used = String(await lastUsedAt());
+  expect(used >= before).toBe(true);
+  expect(used <= new Date().toISOString()).toBe(true);
+
+  // A duplicate delivery is not a new use.
+  const database2 = await openRuntimeDatabase(runtimeRoot);
+  try {
+    database2.prepare("UPDATE projects SET last_used_at = ? WHERE project_id = ?").run(stale, projectId);
+  } finally {
+    database2.close();
+  }
+  await expect(captureEvent({ runtimeRoot, event: event(2, projectId) })).resolves.toMatchObject({ state: "duplicate" });
+  await expect(lastUsedAt()).resolves.toBe(stale);
 });
 
 async function collectFileBodies(directory: string): Promise<readonly Buffer[]> {

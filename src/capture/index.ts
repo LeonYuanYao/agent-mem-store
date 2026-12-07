@@ -402,6 +402,13 @@ async function persistPreparedCaptureEvent(
       for (const [index, payload] of segments.entries()) {
         insertSegment.run(event.eventId, index, payload, sha256(payload));
       }
+      if (event.projectId !== undefined) {
+        // Hooks resolve a registered Project read-only to avoid lock contention, so capture,
+        // already holding the write lock, is what records that the Project is in use.
+        database.prepare(
+          "UPDATE projects SET last_used_at = ? WHERE project_id = ? AND last_used_at < ?"
+        ).run(captureSucceededAt, event.projectId, captureSucceededAt);
+      }
       if (request.recoverHealthCategory !== undefined) {
         database.prepare(
           `UPDATE capture_health_incidents

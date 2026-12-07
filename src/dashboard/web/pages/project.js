@@ -13,7 +13,8 @@ function rootsList(roots) {
   if (!roots.length) return h("span", { class: "muted" }, "没有登记目录");
   return h("ul", { class: "care-roots" }, roots.map((root) => h("li", null,
     h("span", { class: "care-path", title: root.path }, shortPath(root.path)),
-    h("span", { class: "muted small" }, `${root.kind === "git" ? "Git 仓库" : root.kind} · 最近使用 ${ago(root.lastUsedAt)}`))));
+    // A root's last_used_at only changes when it is registered again, so it is not shown as recent use.
+    h("span", { class: "muted small" }, root.kind === "git" ? "Git 仓库" : "普通目录"))));
 }
 
 /** "12/7 03:01" — compact time of day for dense rows. */
