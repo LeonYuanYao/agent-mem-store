@@ -12,7 +12,9 @@ of user configuration, the Memory Vault, and machine Runtime. Re-run with
 Options:
   --apply                         Apply the reviewed setup and start the Worker.
   --preview                       Explicitly request the default preview mode.
-  --mode active|shadow            Install active injection (default) or Shadow.
+  --mode active|shadow            Install active injection or Shadow. A new
+                                  installation defaults to Active; a rerun keeps
+                                  the mode the installation already has.
   --vault /path/to/Obsidian/Vault Override automatic Obsidian Vault discovery.
   --runtime /path/to/runtime      Override ~/Library/Application Support/MemStore.
   --codex-executable /path/codex  Override automatic Codex CLI discovery.

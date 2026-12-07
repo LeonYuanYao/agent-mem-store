@@ -127,7 +127,8 @@ import {
 } from "../integration/managed.js";
 import {
   applyFriendlySetup,
-  previewFriendlySetup
+  previewFriendlySetup,
+  recordShadowModeAfterRollback
 } from "../integration/setup.js";
 import { applyReviewAction, type ReviewAction } from "../review/actions.js";
 import { generateReviewInbox } from "../review/inbox.js";
@@ -244,7 +245,10 @@ async function runFriendlySetup(arguments_: readonly string[]): Promise<unknown>
       "Use either --preview or --apply, not both. Setup previews by default."
     );
   }
-  const mode = z.enum(["active", "shadow"]).parse(parsed.values.mode ?? "active");
+  // Without --mode, setup picks the default: Active for a new installation, the installed mode otherwise.
+  const mode = parsed.values.mode === undefined
+    ? undefined
+    : z.enum(["active", "shadow"]).parse(parsed.values.mode);
   const preview = await previewFriendlySetup({
     ...(parsed.values.home === undefined ? {} : { homeRoot: parsed.values.home }),
     ...(parsed.values.repo === undefined ? {} : { repositoryRoot: parsed.values.repo }),
@@ -261,7 +265,7 @@ async function runFriendlySetup(arguments_: readonly string[]): Promise<unknown>
     ...(parsed.values["embedding-model-dir"] === undefined
       ? {}
       : { embeddingModelDirectory: parsed.values["embedding-model-dir"] }),
-    mode
+    ...(mode === undefined ? {} : { mode })
   });
   return parsed.values.apply ? applyFriendlySetup(preview) : preview;
 }
@@ -367,10 +371,13 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
         "integration rollback-cutover requires --backup with the Cutover manifest path."
       );
     }
-    return rollbackNativeMemoryCutover({
+    const rollback = await rollbackNativeMemoryCutover({
       manifestPath: resolve(parsed.values.backup),
       rolledBackAt: new Date().toISOString()
     });
+    // Rolling back means the user wants Shadow; a later setup rerun must not switch Codex over again.
+    const recordedShadow = await recordShadowModeAfterRollback(location.runtimeRoot);
+    return { ...rollback, ...(recordedShadow ? { recordedSetupMode: "shadow" } : {}) };
   }
   throw new MemStoreCommandError("unknown_command", "Use integration prepare-model, preview, install, upgrade, repair, uninstall, rehearse-cutover, cutover, or rollback-cutover.");
 }

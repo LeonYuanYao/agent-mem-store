@@ -553,3 +553,147 @@ test("legacy Active adoption rejects a modified managed Hook command", async () 
     preparedAt: "2026-09-02T07:40:00.000Z"
   })).rejects.toMatchObject({ code: "setup_existing_cutover_diverged" });
 });
+
+const readyAdapters = {
+  prepareEmbedding: async (destination: string) => {
+    await mkdir(destination, { recursive: true });
+    return { state: "installed" as const };
+  },
+  activateLaunchAgent: () => Promise.resolve("restarted" as const),
+  waitForForeground: () => Promise.resolve(true),
+  authorizeNotifications: () => Promise.resolve("authorized" as const)
+};
+
+async function installedFixture(mode: "active" | "shadow") {
+  const data = await fixture();
+  const preview = await previewFriendlySetup({
+    homeRoot: data.homeRoot,
+    repositoryRoot: data.repositoryRoot,
+    codexExecutable: data.codexExecutable,
+    nodeExecutable: process.execPath,
+    mode,
+    preparedAt: "2026-09-02T08:00:00.000Z"
+  });
+  const installed = await applyFriendlySetup(preview, readyAdapters);
+  const rerun = (options: { readonly mode?: "active" | "shadow" } = {}) => previewFriendlySetup({
+    homeRoot: data.homeRoot,
+    repositoryRoot: data.repositoryRoot,
+    codexExecutable: data.codexExecutable,
+    nodeExecutable: process.execPath,
+    ...options,
+    preparedAt: "2026-09-02T08:05:00.000Z"
+  });
+  return { ...data, runtimeRoot: preview.paths.runtimeRoot, installed, rerun };
+}
+
+test("rerunning setup without --mode keeps a Shadow installation in Shadow", async () => {
+  const data = await installedFixture("shadow");
+  const configPath = join(data.homeRoot, ".codex", "config.toml");
+  const hooksPath = join(data.homeRoot, ".codex", "hooks.json");
+
+  const execution = await execFileAsync("pnpm", [
+    "exec", "tsx", "src/cli/main.ts", "setup",
+    "--home", data.homeRoot,
+    "--repo", data.repositoryRoot,
+    "--codex-executable", data.codexExecutable,
+    "--json"
+  ], { cwd: process.cwd(), encoding: "utf8" });
+  expect(JSON.parse(execution.stdout)).toMatchObject({
+    ok: true,
+    result: { mode: "shadow", modeSource: "recorded", cutover: { action: "keep_shadow" } }
+  });
+
+  const rerunPreview = await data.rerun();
+  expect(rerunPreview.cutover.note).toContain("--mode active");
+  const rerun = await applyFriendlySetup(rerunPreview, readyAdapters);
+  expect(rerun).toMatchObject({ state: "ready", mode: "shadow", cutover: { state: "shadow" } });
+  expect(await readFile(configPath, "utf8")).toContain("use_memories = true");
+  expect(await readFile(hooksPath, "utf8")).toContain("MEMSTORE_INJECTION_MODE=shadow");
+
+  const switching = await data.rerun({ mode: "active" });
+  expect(switching).toMatchObject({
+    mode: "active",
+    modeSource: "requested",
+    cutover: { action: "activate_memstore_and_disable_codex_memory" }
+  });
+});
+
+test("a Shadow installation without a recorded mode stays in Shadow and names the switch", async () => {
+  const data = await installedFixture("shadow");
+  await rm(join(data.runtimeRoot, "install", "setup.json"));
+
+  const preview = await data.rerun();
+
+  expect(preview).toMatchObject({
+    mode: "shadow",
+    modeSource: "existing_shadow",
+    cutover: { action: "keep_shadow" }
+  });
+  expect(preview.cutover.note).toContain("--mode active");
+});
+
+test("an Active setup interrupted by the Worker resumes to Active when rerun without --mode", async () => {
+  const data = await fixture();
+  const preview = await previewFriendlySetup({
+    homeRoot: data.homeRoot,
+    repositoryRoot: data.repositoryRoot,
+    codexExecutable: data.codexExecutable,
+    nodeExecutable: process.execPath,
+    preparedAt: "2026-09-02T08:10:00.000Z"
+  });
+  expect(preview).toMatchObject({ mode: "active", modeSource: "new_installation_default" });
+  await expect(applyFriendlySetup(preview, {
+    ...readyAdapters,
+    activateLaunchAgent: () => Promise.reject(new Error("bootstrap failed"))
+  })).rejects.toMatchObject({ code: "setup_launch_agent_failed" });
+
+  const resumedPreview = await previewFriendlySetup({
+    homeRoot: data.homeRoot,
+    repositoryRoot: data.repositoryRoot,
+    codexExecutable: data.codexExecutable,
+    nodeExecutable: process.execPath,
+    preparedAt: "2026-09-02T08:15:00.000Z"
+  });
+  expect(resumedPreview).toMatchObject({
+    mode: "active",
+    modeSource: "recorded",
+    integration: { action: "resume_owned_installation" },
+    cutover: { action: "activate_memstore_and_disable_codex_memory" }
+  });
+  await applyFriendlySetup(resumedPreview, readyAdapters);
+  expect(await readFile(join(data.homeRoot, ".codex", "config.toml"), "utf8"))
+    .toContain("use_memories = false");
+});
+
+test("an Active installation stays Active, refuses --mode shadow, and keeps Shadow after a rollback", async () => {
+  const data = await installedFixture("active");
+  const rollbackManifestPath = data.installed.cutover.rollbackManifestPath;
+  if (rollbackManifestPath === null) throw new Error("Active fixture has no cutover manifest.");
+
+  expect(await data.rerun()).toMatchObject({
+    mode: "active",
+    modeSource: "existing_active",
+    cutover: { action: "keep_active" }
+  });
+  await expect(data.rerun({ mode: "shadow" }))
+    .rejects.toMatchObject({ code: "setup_existing_installation_diverged" });
+
+  const execution = await execFileAsync("pnpm", [
+    "exec", "tsx", "src/cli/main.ts", "integration", "rollback-cutover",
+    "--backup", rollbackManifestPath,
+    "--home", data.homeRoot,
+    "--vault", data.vaultRoot,
+    "--runtime", data.runtimeRoot,
+    "--json"
+  ], { cwd: process.cwd(), encoding: "utf8" });
+  expect(JSON.parse(execution.stdout)).toMatchObject({
+    ok: true,
+    result: { state: "rolled_back", recordedSetupMode: "shadow" }
+  });
+
+  expect(await data.rerun()).toMatchObject({
+    mode: "shadow",
+    modeSource: "recorded",
+    cutover: { action: "keep_shadow" }
+  });
+});

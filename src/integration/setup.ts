@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -9,6 +9,7 @@ import { createConnection } from "node:net";
 import { parse as parseToml } from "smol-toml";
 import { z } from "zod";
 
+import { writeFileAtomically } from "../contracts/atomic-file.js";
 import { MemStoreCommandError } from "../contracts/envelope.js";
 import { prepareShadowEmbedding } from "../operations/embedding-install.js";
 import { foregroundRetrievalSocketPath } from "../retrieval/foreground-protocol.js";
@@ -28,6 +29,18 @@ const execFileAsync = promisify(execFile);
 const launchAgentLabel = "com.leonyuanyaoyao.memstore.worker";
 
 export type FriendlySetupMode = "active" | "shadow";
+
+/**
+ * Why the preview chose its mode. Without --mode, a new installation defaults to Active;
+ * an existing one stays Active when an Active cutover is in place, otherwise keeps the mode
+ * recorded by its last setup apply, and stays Shadow when nothing was recorded.
+ */
+export type FriendlySetupModeSource =
+  | "requested"
+  | "new_installation_default"
+  | "existing_active"
+  | "recorded"
+  | "existing_shadow";
 
 export interface FriendlySetupInput {
   readonly homeRoot?: string;
@@ -53,6 +66,7 @@ export interface FriendlySetupPreview {
   readonly state: "preview";
   readonly dryRun: true;
   readonly mode: FriendlySetupMode;
+  readonly modeSource: FriendlySetupModeSource;
   readonly paths: {
     readonly homeRoot: string;
     readonly repositoryRoot: string;
@@ -82,6 +96,7 @@ export interface FriendlySetupPreview {
       | "keep_shadow"
       | "keep_active";
     readonly nativeMemoryDataOperation: "none";
+    readonly note?: string;
   };
   readonly worker: {
     readonly action: "bootstrap_and_verify";
@@ -145,6 +160,60 @@ const activeCutoverSchema = z.object({
   targetConfigSha256: z.string().regex(/^[0-9a-f]{64}$/u),
   targetHooksSha256: z.string().regex(/^[0-9a-f]{64}$/u)
 });
+
+const setupRecordSchema = z.object({
+  schemaVersion: z.literal(1),
+  requestedMode: z.enum(["active", "shadow"]),
+  recordedAt: z.iso.datetime()
+});
+
+type SetupRecord = z.infer<typeof setupRecordSchema>;
+
+function setupRecordPath(runtimeRoot: string): string {
+  return join(resolve(runtimeRoot), "install", "setup.json");
+}
+
+/** The mode the last setup apply was asked for; reruns without --mode default to it. */
+export async function readSetupRecord(runtimeRoot: string): Promise<SetupRecord | undefined> {
+  const path = setupRecordPath(runtimeRoot);
+  let source: string;
+  try {
+    source = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  try {
+    return setupRecordSchema.parse(JSON.parse(source));
+  } catch {
+    throw new MemStoreCommandError(
+      "setup_record_invalid",
+      `The setup record at ${path} is unreadable. Pass --mode active or --mode shadow explicitly.`
+    );
+  }
+}
+
+async function writeSetupRecord(
+  runtimeRoot: string,
+  requestedMode: FriendlySetupMode,
+  recordedAt: string
+): Promise<void> {
+  const path = setupRecordPath(runtimeRoot);
+  await mkdir(join(resolve(runtimeRoot), "install"), { recursive: true, mode: 0o700 });
+  const record: SetupRecord = { schemaVersion: 1, requestedMode, recordedAt };
+  await writeFileAtomically(path, `${JSON.stringify(record, null, 2)}\n`, 0o600);
+}
+
+/**
+ * Records Shadow after the user rolls back a cutover, so a later setup rerun without --mode
+ * keeps Shadow instead of switching Codex over again. Leaves installations without a record alone.
+ */
+export async function recordShadowModeAfterRollback(runtimeRoot: string): Promise<boolean> {
+  const record = await readSetupRecord(runtimeRoot);
+  if (record === undefined || record.requestedMode === "shadow") return false;
+  await writeSetupRecord(runtimeRoot, "shadow", new Date().toISOString());
+  return true;
+}
 
 function sha256(source: string): string {
   return createHash("sha256").update(source).digest("hex");
@@ -338,6 +407,28 @@ async function requireActiveMemoryBaseline(configPath: string): Promise<void> {
   }
 }
 
+async function resolveSetupMode(request: {
+  readonly requested: FriendlySetupMode | undefined;
+  readonly existingInstallation: boolean;
+  readonly homeRoot: string;
+  readonly runtimeRoot: string;
+}): Promise<{ readonly mode: FriendlySetupMode; readonly modeSource: FriendlySetupModeSource }> {
+  if (request.requested !== undefined) return { mode: request.requested, modeSource: "requested" };
+  if (!request.existingInstallation) return { mode: "active", modeSource: "new_installation_default" };
+  // An Active cutover, current or awaiting legacy adoption, stays Active whatever was recorded.
+  const cutover = await matchingActiveCutover({
+    runtimeRoot: request.runtimeRoot,
+    configPath: join(request.homeRoot, ".codex", "config.toml"),
+    hooksPath: await resolvedHooksPath(request.homeRoot)
+  });
+  if (cutover !== undefined) return { mode: "active", modeSource: "existing_active" };
+  // A recorded Active request without a cutover is an interrupted Active setup: resume it.
+  const record = await readSetupRecord(request.runtimeRoot);
+  return record === undefined
+    ? { mode: "shadow", modeSource: "existing_shadow" }
+    : { mode: record.requestedMode, modeSource: "recorded" };
+}
+
 export async function previewFriendlySetup(
   input: FriendlySetupInput = {}
 ): Promise<FriendlySetupPreview> {
@@ -366,7 +457,6 @@ export async function previewFriendlySetup(
     input.embeddingModelDirectory ?? join(runtimeRoot, "models", "e5-base-q8")
   );
   const preparedAt = z.iso.datetime().parse(input.preparedAt ?? new Date().toISOString());
-  const mode = input.mode ?? "active";
   await Promise.all([
     requirePath(vaultRoot, "Memory Vault"),
     requirePath(join(homeRoot, ".codex", "config.toml"), "Codex configuration"),
@@ -374,6 +464,14 @@ export async function previewFriendlySetup(
     requireExecutable(codexExecutable, "Codex CLI"),
     validateRepositoryArtifacts(repositoryRoot, notifierSource)
   ]);
+  const ownershipManifestPath = join(runtimeRoot, "install", "ownership-manifest.json");
+  const existingInstallation = await pathExists(ownershipManifestPath);
+  const { mode, modeSource } = await resolveSetupMode({
+    requested: input.mode,
+    existingInstallation,
+    homeRoot,
+    runtimeRoot
+  });
   if (mode === "active") {
     await requireActiveMemoryBaseline(join(homeRoot, ".codex", "config.toml"));
   }
@@ -389,8 +487,6 @@ export async function previewFriendlySetup(
     embeddingModelDirectory,
     installedAt: preparedAt
   };
-  const ownershipManifestPath = join(runtimeRoot, "install", "ownership-manifest.json");
-  const existingInstallation = await pathExists(ownershipManifestPath);
   const managedPreview = existingInstallation
     ? undefined
     : await previewManagedIntegration(request);
@@ -451,6 +547,7 @@ export async function previewFriendlySetup(
     state: "preview",
     dryRun: true,
     mode,
+    modeSource,
     paths: {
       homeRoot,
       repositoryRoot,
@@ -484,7 +581,12 @@ export async function previewFriendlySetup(
         : mode === "active"
         ? "activate_memstore_and_disable_codex_memory"
         : "keep_shadow",
-      nativeMemoryDataOperation: "none"
+      nativeMemoryDataOperation: "none",
+      ...(existingInstallation && input.mode === undefined && mode === "shadow"
+        ? {
+            note: "This installation stays in Shadow. Run setup with --mode active to turn Codex native memory off and MemStore injection on."
+          }
+        : {})
     },
     worker: { action: "bootstrap_and_verify", launchAgentPath }
   };
@@ -630,6 +732,8 @@ export async function applyFriendlySetup(
     integrationState = (await repairManagedIntegration(internals.request)).state;
   }
   const manifestPath = join(preview.paths.runtimeRoot, "install", "ownership-manifest.json");
+  // Record the requested mode before the Worker starts, so a rerun after a Worker failure resumes it.
+  await writeSetupRecord(preview.paths.runtimeRoot, preview.mode, new Date().toISOString());
   let activation: "bootstrapped" | "restarted";
   try {
     activation = await adapters.activateLaunchAgent(preview.worker.launchAgentPath);

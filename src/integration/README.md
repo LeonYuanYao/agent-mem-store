@@ -16,6 +16,8 @@ Plans and applies installation of hooks, MCP configuration, worker launch settin
 
 previewFriendlySetup / applyFriendlySetup provide the installer workflow; managed.ts owns manifests, preservation, upgrades, uninstall and native-memory cutover. codex-hook-state.ts reads, without writing, whether Codex still runs each owned Hook; `doctor --deep` reports the result as `codex_hooks` (ADR-0169). Codex keys `hooks.state` by Hook position, so another tool that reorders `hooks.json` can leave a disabled flag on a MemStore Hook.
 
+Setup mode: an explicit `--mode` always wins. Without it, a new installation is Active; an existing one stays Active while an Active cutover (current, or a legacy one awaiting adoption) is in place, otherwise keeps the mode recorded in `<runtime>/install/setup.json`, and stays Shadow when nothing is recorded (installations made before the record existed). The preview reports the choice as `modeSource`, and a kept Shadow preview carries a `cutover.note` that `--mode active` switches it. Apply writes the record before starting the Worker, so an Active setup whose Worker failed stays in Shadow and a rerun without `--mode` resumes to Active. `integration rollback-cutover` records Shadow, so a later rerun does not switch Codex over again. Setup still refuses `--mode shadow` on an Active installation; roll the cutover back instead.
+
 Managed command hooks have an explicit `MemStore (<event>)` statusMessage.
 Stop, SessionStart, UserPromptSubmit and PostToolUse allow two host seconds;
 SessionEnd allows three. Updating an existing hook definition may require Codex
