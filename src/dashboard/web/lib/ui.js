@@ -102,7 +102,9 @@ export function memoryRow(memory, options = {}) {
     h("div", { class: "memrow__title" },
       authorityMark(memory.authority),
       h("span", { class: "ref" }, memory.label),
-      h("span", { class: "memrow__title-text" }, memory.title || "（无摘要）")),
+      memory.title
+        ? h("span", { class: "memrow__title-text" }, memory.title)
+        : h("span", { class: "memrow__title-text memrow__title-text--derived" }, untitled(memory))),
     text,
     h("div", { class: "memrow__meta" },
       scopeChip(memory.scope),
@@ -113,6 +115,14 @@ export function memoryRow(memory, options = {}) {
       memory.validity === "invalid" ? chip("失效", "bad") : null,
       options.extraMeta ?? null)),
   h("div", { class: "memrow__side" }, side));
+}
+
+/** Title for a memory without an applicability summary: its first line, shortened. */
+function untitled(memory) {
+  if (memory.sensitivity === "private") return "私密记忆";
+  const first = (memory.text || "").split("\n").map((line) => line.replace(/^[#>*\-\s]+/, "").trim()).find(Boolean);
+  if (!first) return "（无摘要）";
+  return first.length > 60 ? `${first.slice(0, 59)}…` : first;
 }
 
 export function memoryList(memories, options = {}) {

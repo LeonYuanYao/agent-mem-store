@@ -12,7 +12,8 @@ import {
   restartDashboardLaunchAgent,
   uninstallDashboardLaunchAgent
 } from "./launch-agent.js";
-import { defaultDashboardHost, defaultDashboardPort, startDashboardServer } from "./server.js";
+import { defaultDashboardHost, defaultDashboardPort } from "./constants.js";
+import { startDashboardServer } from "./server.js";
 
 export const dashboardHelp = `memstore dashboard — 记忆宫殿·Dashboard, the local web memory manager
 

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 import { writeFileAtomically } from "../contracts/atomic-file.js";
 import { MemStoreCommandError } from "../contracts/envelope.js";
-import { defaultDashboardHost, defaultDashboardPort } from "./server.js";
+import { defaultDashboardHost, defaultDashboardPort } from "./constants.js";
 
 const execFileAsync = promisify(execFile);
 

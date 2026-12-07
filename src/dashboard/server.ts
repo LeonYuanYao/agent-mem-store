@@ -6,12 +6,10 @@ import { extname, resolve, sep } from "node:path";
 import { errorEnvelope, successEnvelope } from "../contracts/envelope.js";
 import { dashboardRoutes } from "./api/index.js";
 import { DashboardContext, type DashboardContextOptions } from "./context.js";
+import { dashboardWriteHeader, defaultDashboardHost, defaultDashboardPort } from "./constants.js";
 import { describeError, HttpError, Router } from "./http.js";
 
-export const defaultDashboardHost = "127.0.0.1";
-export const defaultDashboardPort = 7788;
-/** Header every state-changing request must carry; browsers cannot add it cross-origin without a preflight we never grant. */
-export const dashboardWriteHeader = "x-memstore-dashboard";
+export { dashboardWriteHeader, defaultDashboardHost, defaultDashboardPort } from "./constants.js";
 const maximumBodyBytes = 1_048_576;
 
 const contentTypes: Readonly<Record<string, string>> = {

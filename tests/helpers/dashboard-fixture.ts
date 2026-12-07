@@ -66,7 +66,11 @@ export const fixtureEmbeddingAdapter: EmbeddingAdapter = {
   identity: { adapterVersion: "dashboard-fixture-v1", modelIdentity: "dashboard-fixture", artifactSha256: "e".repeat(64), dimensions: 4, normalization: "l2" },
   embed: (texts) => Promise.resolve(texts.map((text) => {
     const vector = [0, 0, 0, 0];
-    for (const [index, character] of [...text].entries()) vector[index % 4] = (vector[index % 4] ?? 0) + (character.codePointAt(0) ?? 0) % 7;
+    let index = 0;
+    for (const character of text) {
+      vector[index % 4] = (vector[index % 4] ?? 0) + (character.codePointAt(0) ?? 0) % 7;
+      index += 1;
+    }
     const length = Math.hypot(...vector) || 1;
     return vector.map((value) => value / length);
   }))

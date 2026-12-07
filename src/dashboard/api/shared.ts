@@ -71,7 +71,7 @@ export function memorySummary(record: MemoryRecord, lookups: SummaryLookups): Me
     importance: memory?.importanceTags ?? [],
     startup: memory?.startup ?? null,
     validity: memory?.validity.state ?? null,
-    title: memory?.applicability.summary ?? "",
+    title: memory?.applicability.summary || memory?.representations.identity?.label || "",
     text,
     createdAt: memory?.createdAt ?? null,
     revisedAt: record.revisedAt,
