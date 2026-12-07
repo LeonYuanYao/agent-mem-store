@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { chmod, mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 import { z } from "zod";
 import { codexSessionArguments } from "./codex-sessions.js";
 import { lunaModelIdentity } from "./model.js";
@@ -26,7 +26,7 @@ import type {
 } from "../quality/pipeline.js";
 import type { DuplicateClusterInput } from "../quality/duplicates.js";
 
-const compactTokenizer = getEncoding("o200k_base");
+const compactTokenizer = o200kTokenizer;
 const compactHardTokenLimit = 96;
 const maximumRawAdmissionClauses = 128;
 const maximumRejectionSamplesPerReason = 2;

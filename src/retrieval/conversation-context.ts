@@ -1,7 +1,7 @@
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 import type { ConversationMessage } from "./conversation-cache.js";
 
-const tokenizer = getEncoding("o200k_base");
+const tokenizer = o200kTokenizer;
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 const genericTerms = new Set(["一下", "这个", "那个", "当前", "现在", "之前", "目前", "帮我", "可以", "是否", "什么", "为什么", "怎么", "你的", "我的", "好的", "the", "this", "that", "please"]);
 const planPattern = /建议|方案|改为|recommend|propos|plan/iu;

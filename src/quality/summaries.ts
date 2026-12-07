@@ -1,8 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 import { z } from "zod";
 
-const tokenizer = getEncoding("o200k_base");
+const tokenizer = o200kTokenizer;
 
 /**
  * Whether a compact fits injection as the retrieval index counts it (o200k tokens,

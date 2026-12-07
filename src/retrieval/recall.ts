@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 import { z } from "zod";
 
 import { openRuntimeDatabase } from "../runtime/database.js";
@@ -21,7 +21,7 @@ import type { RetrievalJudge } from "./judge.js";
 import { approvedShadowEmbeddingProfile } from "./shadow-profile.js";
 import { countSearchTerms } from "./snapshot.js";
 
-const tokenizer = getEncoding("o200k_base");
+const tokenizer = o200kTokenizer;
 const scopeSchema = z.enum(["current", "global", "project", "all_projects"]);
 const explicitRecallBusyTimeoutMilliseconds = 2_000;
 

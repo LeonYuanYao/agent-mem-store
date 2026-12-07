@@ -1,4 +1,4 @@
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 
 export interface ExactCompactAssessment {
   readonly text: string;
@@ -6,12 +6,9 @@ export interface ExactCompactAssessment {
   readonly validated: boolean;
 }
 
-let tokenizer: ReturnType<typeof getEncoding> | undefined;
-
 /** Counts tokens as the retrieval index does (o200k), so a compact valid at write time is also eligible there. */
 function renderedTokens(value: string): number {
-  tokenizer ??= getEncoding("o200k_base");
-  return Math.max(1, tokenizer.encode(value).length);
+  return Math.max(1, o200kTokenizer.encode(value).length);
 }
 
 function normalize(value: string): string {

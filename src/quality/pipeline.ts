@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDocumentMemory } from "../memories/documents.js";
 import { compactFitsInjection, readMemorySummaries, storeMemorySummary, summaryKey } from "./summaries.js";
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 import { z } from "zod";
 
 import { classifyLocalSensitivity } from "../contracts/sensitivity.js";
@@ -20,7 +20,7 @@ import {
   type CanonicalMemory
 } from "../vault/index.js";
 
-const tokenizer = getEncoding("o200k_base");
+const tokenizer = o200kTokenizer;
 const batchSize = 16;
 const leaseMilliseconds = 10 * 60 * 1_000;
 const lunaSafeDiagnosticSchema = z.object({

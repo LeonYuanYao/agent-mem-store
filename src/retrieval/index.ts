@@ -3,7 +3,7 @@ import { documentHeadings, isDocumentMemory } from "../memories/documents.js";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 
 import { openRuntimeDatabase } from "../runtime/database.js";
 import { readCanonicalRevision, type CanonicalMemory } from "../vault/index.js";
@@ -18,7 +18,7 @@ const embeddingIdentitySchema = z.object({
   dimensions: z.number().int().positive(),
   normalization: z.literal("l2")
 });
-const tokenizer = getEncoding("o200k_base");
+const tokenizer = o200kTokenizer;
 
 function catalogSha256(rows: readonly Record<string, unknown>[]): string {
   const source = rows.map((row) => [

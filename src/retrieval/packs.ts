@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { getEncoding } from "js-tiktoken";
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 import { z } from "zod";
 
 import type { ConversationView } from "./conversation-cache.js";
@@ -25,7 +25,7 @@ import {
   type RetrievalSnapshot
 } from "./snapshot.js";
 
-const tokenizer = getEncoding("o200k_base");
+const tokenizer = o200kTokenizer;
 const SESSION_TOKEN_LIMIT = 1200;
 const ALWAYS_TOKEN_LIMIT = 600;
 const SESSION_ITEM_LIMIT = 12;
