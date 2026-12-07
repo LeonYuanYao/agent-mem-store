@@ -17,7 +17,7 @@ Parses user commands, resolves configuration and dispatches operations; provides
 
 command.ts composes normal CLI operations and worker adapters. codex-hook.ts reads host JSON, captures the event and requests eligible foreground injection.
 
-`setup` passes `--mode` only when given; the integration module chooses the default from the existing installation ([integration/README.md](../integration/README.md)).
+`setup` passes `--mode` only when given, and `integration` passes only the request flags given; the integration module fills the rest from the existing installation ([integration/README.md](../integration/README.md)).
 
 Both CLI hook routes share the default-off subagent gate before capture,
 Project resolution and foreground IPC. Excluded subagents return `continue: true`;

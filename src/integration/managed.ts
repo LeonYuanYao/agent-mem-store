@@ -14,6 +14,7 @@ import {
   symlink,
   unlink
 } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseToml } from "smol-toml";
@@ -108,7 +109,7 @@ const candidateSchema = z.object({
 });
 
 type Candidate = z.infer<typeof candidateSchema>;
-type ManagedRequest = {
+export type ManagedRequest = {
   readonly homeRoot: string;
   readonly repositoryRoot: string;
   readonly vaultRoot: string;
@@ -248,6 +249,21 @@ const cutoverManifestSchema = z.object({
 
 type CutoverManifest = z.infer<typeof cutoverManifestSchema>;
 
+/** The request fields that make up the installation identity, as recorded in the ownership manifest. */
+const recordedRequestSchema = z.object({
+  homeRoot: z.string().min(1),
+  repositoryRoot: z.string().min(1),
+  vaultRoot: z.string().min(1),
+  runtimeRoot: z.string().min(1),
+  notifierSource: z.string().min(1),
+  nodeExecutable: z.string().min(1),
+  lunaCodexHome: z.string().min(1).nullable(),
+  codexExecutable: z.string().min(1).nullable(),
+  embeddingModelDirectory: z.string().min(1).nullable()
+});
+
+export type RecordedManagedRequest = z.infer<typeof recordedRequestSchema>;
+
 interface OwnershipManifest {
   readonly schemaVersion: 1;
   readonly installationId: string;
@@ -256,6 +272,8 @@ interface OwnershipManifest {
   readonly installedAt: string;
   readonly uninstalledAt?: string;
   readonly requestIdentity: string;
+  /** Absent from manifests written before installations recorded their request. */
+  readonly request?: RecordedManagedRequest;
   readonly targets: readonly (PlannedTarget & { readonly backupPath?: string })[];
 }
 
@@ -263,8 +281,9 @@ function sha256(source: string | Uint8Array): string {
   return createHash("sha256").update(source).digest("hex");
 }
 
-function requestIdentity(request: ManagedRequest): string {
-  return sha256(JSON.stringify({
+function recordedRequest(request: ManagedRequest): RecordedManagedRequest {
+  // Key order is part of the identity hash; keep it stable.
+  return {
     homeRoot: resolve(request.homeRoot),
     repositoryRoot: resolve(request.repositoryRoot),
     vaultRoot: resolve(request.vaultRoot),
@@ -278,7 +297,131 @@ function requestIdentity(request: ManagedRequest): string {
     embeddingModelDirectory: request.embeddingModelDirectory === undefined
       ? null
       : resolve(request.embeddingModelDirectory)
-  }));
+  };
+}
+
+function requestIdentity(request: ManagedRequest): string {
+  return sha256(JSON.stringify(recordedRequest(request)));
+}
+
+export function defaultNotifierSource(repositoryRoot: string): string {
+  return join(resolve(repositoryRoot), "native", "memstore-notifier", ".build", "release", "MemStore Notifier.app");
+}
+
+function recordedRequestIdentity(recorded: RecordedManagedRequest): string {
+  const { lunaCodexHome, codexExecutable, embeddingModelDirectory, ...paths } = recorded;
+  return requestIdentity({
+    ...paths,
+    ...(lunaCodexHome === null ? {} : { lunaCodexHome }),
+    ...(codexExecutable === null ? {} : { codexExecutable }),
+    ...(embeddingModelDirectory === null ? {} : { embeddingModelDirectory }),
+    installedAt: ""
+  });
+}
+
+function xmlUnescape(value: string): string {
+  return value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+}
+
+/** Recovers the request of a manifest written before requests were recorded, from its Worker plist. */
+function legacyRecordedRequest(manifest: OwnershipManifest): RecordedManagedRequest | undefined {
+  const launchAgent = manifest.targets.find((target) => target.label === "launch_agent");
+  const source = launchAgent?.expectedSource;
+  if (launchAgent === undefined || source === undefined) return undefined;
+  const strings = (block: string | undefined): readonly string[] =>
+    [...(block ?? "").matchAll(/<string>([^<]*)<\/string>/gu)].map((match) => xmlUnescape(match[1] ?? ""));
+  const programArguments = strings(/<key>ProgramArguments<\/key><array>(.*?)<\/array>/su.exec(source)?.[1]);
+  const environment = new Map(
+    [...(/<key>EnvironmentVariables<\/key><dict>(.*?)<\/dict>/su.exec(source)?.[1] ?? "")
+      .matchAll(/<key>([^<]*)<\/key><string>([^<]*)<\/string>/gu)]
+      .map((match) => [xmlUnescape(match[1] ?? ""), xmlUnescape(match[2] ?? "")] as const)
+  );
+  const [nodeExecutable, cliMain, worker, run, vaultFlag, vaultRoot, runtimeFlag, runtimeRoot] = programArguments;
+  if (nodeExecutable === undefined || cliMain === undefined || vaultRoot === undefined ||
+      runtimeRoot === undefined || worker !== "worker" || run !== "run" ||
+      vaultFlag !== "--vault" || runtimeFlag !== "--runtime" ||
+      !cliMain.endsWith(join("dist", "cli", "main.js"))) {
+    return undefined;
+  }
+  const repositoryRoot = dirname(dirname(dirname(cliMain)));
+  return {
+    homeRoot: dirname(dirname(dirname(launchAgent.path))),
+    repositoryRoot,
+    vaultRoot,
+    runtimeRoot,
+    notifierSource: defaultNotifierSource(repositoryRoot),
+    nodeExecutable,
+    lunaCodexHome: environment.get("MEMSTORE_LUNA_CODEX_HOME") ?? null,
+    codexExecutable: environment.get("MEMSTORE_CODEX_EXECUTABLE") ?? null,
+    embeddingModelDirectory: environment.get("MEMSTORE_EMBEDDING_MODEL_DIR") ?? null
+  };
+}
+
+/**
+ * The request an installed manifest was created with, or undefined when the Runtime has no
+ * installed manifest or its request cannot be recovered. Values are returned only when they
+ * reproduce the manifest's request identity.
+ */
+export async function recordedManagedRequest(runtimeRoot: string): Promise<RecordedManagedRequest | undefined> {
+  let manifest: OwnershipManifest;
+  try {
+    manifest = await readManifest(runtimeRoot);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (manifest.state !== "installed") return undefined;
+  const parsed = recordedRequestSchema.safeParse(manifest.request);
+  const recorded = parsed.success ? parsed.data : legacyRecordedRequest(manifest);
+  return recorded !== undefined && recordedRequestIdentity(recorded) === manifest.requestIdentity
+    ? recorded
+    : undefined;
+}
+
+/**
+ * Builds an integration request. Explicit values win; an existing installation supplies the
+ * values it recorded; otherwise machine defaults apply.
+ */
+export function managedIntegrationRequest(input: {
+  readonly vaultRoot: string;
+  readonly runtimeRoot: string;
+  readonly recorded: RecordedManagedRequest | undefined;
+  readonly explicit: {
+    readonly homeRoot?: string;
+    readonly repositoryRoot?: string;
+    readonly notifierSource?: string;
+    readonly nodeExecutable?: string;
+    readonly lunaCodexHome?: string;
+    readonly codexExecutable?: string;
+    readonly embeddingModelDirectory?: string;
+  };
+  readonly installedAt: string;
+}): ManagedRequest {
+  const { explicit, recorded } = input;
+  const homeRoot = resolve(explicit.homeRoot ?? recorded?.homeRoot ?? homedir());
+  const repositoryRoot = resolve(explicit.repositoryRoot ?? recorded?.repositoryRoot ?? process.cwd());
+  // An explicit checkout brings its own notifier build unless --notifier says otherwise.
+  const notifierSource = explicit.notifierSource ??
+    (explicit.repositoryRoot === undefined ? recorded?.notifierSource : undefined) ??
+    defaultNotifierSource(repositoryRoot);
+  const lunaCodexHome = explicit.lunaCodexHome ??
+    (recorded === undefined ? join(homeRoot, ".codex") : recorded.lunaCodexHome);
+  const codexExecutable = explicit.codexExecutable ??
+    (recorded === undefined ? "codex" : recorded.codexExecutable);
+  const embeddingModelDirectory = explicit.embeddingModelDirectory ??
+    (recorded === undefined ? join(input.runtimeRoot, "models", "e5-base-q8") : recorded.embeddingModelDirectory);
+  return {
+    homeRoot,
+    repositoryRoot,
+    vaultRoot: resolve(input.vaultRoot),
+    runtimeRoot: resolve(input.runtimeRoot),
+    notifierSource: resolve(notifierSource),
+    nodeExecutable: resolve(explicit.nodeExecutable ?? recorded?.nodeExecutable ?? process.execPath),
+    ...(lunaCodexHome === null ? {} : { lunaCodexHome: resolve(lunaCodexHome) }),
+    ...(codexExecutable === null ? {} : { codexExecutable }),
+    ...(embeddingModelDirectory === null ? {} : { embeddingModelDirectory: resolve(embeddingModelDirectory) }),
+    installedAt: input.installedAt
+  };
 }
 
 async function loadCandidate(): Promise<{ readonly candidate: Candidate; readonly source: string; readonly sha256: string }> {
@@ -841,6 +984,7 @@ export async function applyManagedIntegration(
     state: "installed",
     installedAt: request.installedAt,
     requestIdentity: preview.requestIdentity,
+    request: recordedRequest(request),
     targets: manifestTargets
   };
   await writeManifest(request.runtimeRoot, manifest);

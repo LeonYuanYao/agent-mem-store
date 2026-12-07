@@ -18,6 +18,11 @@ import {
   applyFriendlySetup,
   previewFriendlySetup
 } from "../../src/integration/setup.js";
+import {
+  managedIntegrationRequest,
+  previewManagedIntegrationUpgrade,
+  recordedManagedRequest
+} from "../../src/integration/managed.js";
 import { inspectDoctor } from "../../src/operations/maintenance.js";
 
 const roots: string[] = [];
@@ -696,4 +701,64 @@ test("an Active installation stays Active, refuses --mode shadow, and keeps Shad
     modeSource: "recorded",
     cutover: { action: "keep_shadow" }
   });
+});
+
+async function runInstalledCli(
+  arguments_: readonly string[],
+  options: { readonly cwd: string; readonly env: Readonly<Record<string, string>> }
+) {
+  // Like the installed `memstore` wrapper: another directory, another HOME, roots from the environment.
+  const environment = Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => !key.startsWith("MEMSTORE_")));
+  return execFileAsync(join(process.cwd(), "node_modules", ".bin", "tsx"), [
+    join(process.cwd(), "src", "cli", "main.ts"),
+    ...arguments_
+  ], { cwd: options.cwd, encoding: "utf8", env: { ...environment, ...options.env } });
+}
+
+test("integration upgrade --preview uses the request recorded at installation from any directory", async () => {
+  const data = await installedFixture("shadow");
+  const elsewhere = join(data.root, "elsewhere");
+  await mkdir(elsewhere);
+  const manifestPath = join(data.runtimeRoot, "install", "ownership-manifest.json");
+  const recorded = await recordedManagedRequest(data.runtimeRoot);
+  expect(recorded).toMatchObject({
+    homeRoot: data.homeRoot,
+    repositoryRoot: data.repositoryRoot,
+    vaultRoot: data.vaultRoot,
+    codexExecutable: data.codexExecutable
+  });
+
+  const wrapper = await runInstalledCli(["integration", "upgrade", "--preview", "--json"], {
+    cwd: elsewhere,
+    env: {
+      HOME: elsewhere,
+      MEMSTORE_RUNTIME_ROOT: data.runtimeRoot,
+      MEMSTORE_VAULT_ROOT: data.vaultRoot
+    }
+  });
+  expect(JSON.parse(wrapper.stdout)).toMatchObject({
+    ok: true,
+    result: { state: "upgrade_preview", targets: [], observedDivergedTargetLabels: [] }
+  });
+
+  // An installation from before requests were recorded recovers them from its Worker plist.
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+  delete manifest.request;
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  expect(await recordedManagedRequest(data.runtimeRoot)).toEqual(recorded);
+  const legacy = await runInstalledCli(["integration", "upgrade", "--preview", "--runtime", data.runtimeRoot, "--json"], {
+    cwd: elsewhere,
+    env: { HOME: elsewhere }
+  });
+  expect(JSON.parse(legacy.stdout)).toMatchObject({ ok: true, result: { state: "upgrade_preview" } });
+
+  // Explicit values still override the recorded ones.
+  await expect(previewManagedIntegrationUpgrade(managedIntegrationRequest({
+    vaultRoot: data.vaultRoot,
+    runtimeRoot: data.runtimeRoot,
+    recorded,
+    explicit: { repositoryRoot: elsewhere },
+    installedAt: "2026-09-02T08:20:00.000Z"
+  }))).rejects.toThrow(/diverged from its ownership manifest/u);
 });

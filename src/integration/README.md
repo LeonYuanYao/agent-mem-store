@@ -35,6 +35,8 @@ Writes host configuration and managed files, and can control launch services. Te
 
 Never overwrite unmanaged user configuration merely to make installation pass. Preserve preview-first behavior and divergence detection. Installing, enabling active injection and changing native memory are explicit operations.
 
+The ownership manifest records the request that installed it (`request`: home, checkout, Vault, Runtime, notifier source, Node, Codex executable, Luna Codex home and embedding model directory), and the request identity covers the same fields. `memstore integration …` on an installed Runtime defaults every request field it is not given to the recorded value, so the installed command works from any directory; explicit flags still win, and an explicit `--repo` also moves the notifier default into that checkout. For a manifest written before requests were recorded, managed.ts recovers them from the Worker plist in the manifest and uses them only when they reproduce the request identity. Only the Runtime root is required (`--runtime` or `MEMSTORE_RUNTIME_ROOT`); the Vault falls back to the recorded one.
+
 `integration upgrade` can update the owned CLI and the notifier executable, Info.plist and signature resources from the supplied built app. It compares current bytes with the ownership manifest before replacement; notifier drift is not adopted silently. This upgrade does not rewrite Hooks, change native memory or restart the Worker. Register the installed bundle with LaunchServices after updating native artifacts and validate notification click behavior separately from delivery.
 
 ## Verification

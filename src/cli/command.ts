@@ -117,9 +117,11 @@ import {
   applyManagedIntegration,
   applyManagedIntegrationUpgrade,
   applyNativeMemoryCutover,
+  managedIntegrationRequest,
   previewManagedIntegration,
   previewManagedIntegrationUpgrade,
   previewNativeMemoryCutover,
+  recordedManagedRequest,
   rehearseNativeMemoryCutover,
   repairManagedIntegration,
   rollbackNativeMemoryCutover,
@@ -273,28 +275,47 @@ async function runFriendlySetup(arguments_: readonly string[]): Promise<unknown>
 async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
   const parsed = parseCommon(arguments_);
   const action = parsed.positionals[1];
-  const location = roots(parsed.values);
-  const homeRoot = resolve(parsed.values.home ?? homedir());
-  const repositoryRoot = resolve(parsed.values.repo ?? process.cwd());
-  const notifierSource = parsed.values.notifier === undefined
-    ? join(repositoryRoot, "native", "memstore-notifier", ".build", "release", "MemStore Notifier.app")
-    : resolve(parsed.values.notifier);
-  const request = {
-    homeRoot,
-    repositoryRoot,
-    ...location,
-    notifierSource,
-    nodeExecutable: resolve(parsed.values.node ?? process.execPath),
-    lunaCodexHome: resolve(parsed.values["luna-codex-home"] ?? join(homeRoot, ".codex")),
-    codexExecutable: parsed.values["codex-executable"] ?? "codex",
-    embeddingModelDirectory: resolve(
-      parsed.values["embedding-model-dir"] ?? join(location.runtimeRoot, "models", "e5-base-q8")
-    ),
+  const runtimeValue = parsed.values.runtime ?? process.env.MEMSTORE_RUNTIME_ROOT;
+  if (runtimeValue === undefined) {
+    throw new MemStoreCommandError(
+      "configuration_location_required",
+      "Provide --runtime, or set MEMSTORE_RUNTIME_ROOT."
+    );
+  }
+  // An existing installation supplies the values it recorded for anything not given explicitly.
+  const recorded = await recordedManagedRequest(resolve(runtimeValue));
+  const vaultValue = parsed.values.vault ?? process.env.MEMSTORE_VAULT_ROOT ?? recorded?.vaultRoot;
+  if (vaultValue === undefined) {
+    throw new MemStoreCommandError(
+      "configuration_location_required",
+      "Provide --vault and --runtime, or set MEMSTORE_VAULT_ROOT and MEMSTORE_RUNTIME_ROOT."
+    );
+  }
+  const request = managedIntegrationRequest({
+    vaultRoot: vaultValue,
+    runtimeRoot: runtimeValue,
+    recorded,
+    explicit: {
+      ...(parsed.values.home === undefined ? {} : { homeRoot: parsed.values.home }),
+      ...(parsed.values.repo === undefined ? {} : { repositoryRoot: parsed.values.repo }),
+      ...(parsed.values.notifier === undefined ? {} : { notifierSource: parsed.values.notifier }),
+      ...(parsed.values.node === undefined ? {} : { nodeExecutable: parsed.values.node }),
+      ...(parsed.values["luna-codex-home"] === undefined
+        ? {}
+        : { lunaCodexHome: parsed.values["luna-codex-home"] }),
+      ...(parsed.values["codex-executable"] === undefined
+        ? {}
+        : { codexExecutable: parsed.values["codex-executable"] }),
+      ...(parsed.values["embedding-model-dir"] === undefined
+        ? {}
+        : { embeddingModelDirectory: parsed.values["embedding-model-dir"] })
+    },
     installedAt: new Date().toISOString()
-  };
+  });
+  const { homeRoot, runtimeRoot } = request;
   if (action === "prepare-model") {
     return prepareShadowEmbedding({
-      destination: request.embeddingModelDirectory,
+      destination: request.embeddingModelDirectory ?? join(runtimeRoot, "models", "e5-base-q8"),
       preview: parsed.values.preview
     });
   }
@@ -326,7 +347,7 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
     }
     return uninstallManagedIntegration({
       homeRoot,
-      runtimeRoot: location.runtimeRoot,
+      runtimeRoot: runtimeRoot,
       uninstalledAt: new Date().toISOString()
     });
   }
@@ -358,7 +379,7 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
       );
     }
     return applyNativeMemoryCutover({
-      runtimeRoot: location.runtimeRoot,
+      runtimeRoot: runtimeRoot,
       preview,
       approvalDigest: parsed.values.gate,
       appliedAt: new Date().toISOString()
@@ -376,7 +397,7 @@ async function runIntegration(arguments_: readonly string[]): Promise<unknown> {
       rolledBackAt: new Date().toISOString()
     });
     // Rolling back means the user wants Shadow; a later setup rerun must not switch Codex over again.
-    const recordedShadow = await recordShadowModeAfterRollback(location.runtimeRoot);
+    const recordedShadow = await recordShadowModeAfterRollback(runtimeRoot);
     return { ...rollback, ...(recordedShadow ? { recordedSetupMode: "shadow" } : {}) };
   }
   throw new MemStoreCommandError("unknown_command", "Use integration prepare-model, preview, install, upgrade, repair, uninstall, rehearse-cutover, cutover, or rollback-cutover.");
