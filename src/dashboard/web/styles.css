@@ -364,7 +364,7 @@ a.hbar:hover { text-decoration: none; }
 a.hbar:hover .hbar__label { color: var(--azurite); }
 .hbar__label { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hbar__track { height: 10px; background: var(--surface-2); border-radius: 2px; overflow: hidden; }
-.hbar__fill { height: 100%; border-radius: 2px; }
+.hbar__fill { display: block; height: 100%; border-radius: 2px; }
 .hbar__value { text-align: right; color: var(--ink-2); }
 
 .proportion { display: flex; height: 12px; border-radius: 3px; overflow: hidden; background: var(--surface-2); }

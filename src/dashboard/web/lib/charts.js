@@ -55,7 +55,8 @@ export function bars(options) {
     const max = niceMax(Math.max(0, ...totals));
     const band = innerWidth / Math.max(1, labels.length);
     const gap = Math.min(6, band * 0.25);
-    const groupWidth = band - gap;
+    const groupWidth = Math.min(band - gap, 36);
+    const inset = (band - groupWidth) / 2;
     const y = (value) => innerHeight - (value / max) * innerHeight;
     const svg = s("svg", { class: "chart", width, height, viewBox: `0 0 ${width} ${height}`, role: "img" });
     const root = s("g", { transform: `translate(${margin.left},${margin.top})` });
@@ -68,7 +69,7 @@ export function bars(options) {
     root.insertBefore(grid, root.firstChild);
     const labelEvery = Math.max(1, Math.ceil(labels.length / Math.max(1, Math.floor(innerWidth / 46))));
     labels.forEach((labelValue, index) => {
-      const x0 = index * band + gap / 2;
+      const x0 = index * band + inset;
       let base = 0;
       series.forEach((item, seriesIndex) => {
         const value = item.values[index] ?? 0;

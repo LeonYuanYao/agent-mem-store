@@ -111,7 +111,7 @@ export async function createDashboardFixture(options: { readonly withIndex?: boo
   }
 
   const receiptIds: string[] = [];
-  const dreamRunIds = ["msdream_fixture-completed", "msdream_fixture-failed"];
+  const dreamRunIds = ["msdream_fixture-completed", "msdream_fixture-failed"] as const;
   const database = await openRuntimeDatabase(runtimeRoot);
   try {
     for (const project of Object.values(fixtureProjects)) {
