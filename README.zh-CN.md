@@ -475,7 +475,7 @@ MemStore 也不读 `.zshrc`），也可以单独一行写进 `<runtime>/secrets/
 
 ## 维护
 
-`memstore --help` 列出日常命令。大多数子命令不支持 `--help`（dashboard 的命令支持）；下面是最可能用到的其他命令。装好的命令知道 Vault 和 Runtime
+`memstore --help`（或在任何命令后加 `--help`）会列出全部常用命令。下面是日常使用之外最可能用到的。装好的命令知道 Vault 和 Runtime
 在哪，在仓库里直接运行时要加 `--vault` 和 `--runtime`。
 
 ### 永久删除

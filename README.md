@@ -588,9 +588,8 @@ handshake through a proxy costs most of the time budget.
 
 ## Maintenance
 
-`memstore --help` lists the everyday commands. Most subcommands do not accept
-`--help` (the dashboard commands do); the commands below are the others you are
-most likely to need. Installed commands
+`memstore --help` (or `--help` after any command) lists the commands. The ones
+below are those you are most likely to need beyond everyday use. Installed commands
 know their Vault and Runtime; repository-local runs need `--vault` and `--runtime`.
 
 ### Permanent deletion
