@@ -1,1 +1,134 @@
-/* Page styles for the palace area. Build on the tokens and components in /styles.css. */
+/* Page styles for the palace area (overview and palace map). Build on the tokens and components in /styles.css. */
+
+/* ---------- Floor plan: an architectural drawing on marble ---------- */
+
+.floorplan-host { position: relative; width: 100%; }
+.floorplan { width: 100%; height: 100%; display: block; overflow: visible; }
+
+.floorplan__platform {
+  fill: var(--surface-2);
+  stroke: color-mix(in srgb, var(--wall) 55%, transparent);
+  stroke-width: 1;
+}
+.floorplan__step { stroke: color-mix(in srgb, var(--wall) 55%, transparent); stroke-width: 1; }
+.floorplan__walls { fill: var(--wall); }
+.floorplan__room { fill: var(--surface); stroke: none; }
+.floorplan__room--global { fill: color-mix(in srgb, var(--gamboge-soft) 75%, var(--surface)); }
+.floorplan__door { fill: var(--surface); }
+.floorplan__door--global { fill: color-mix(in srgb, var(--gamboge-soft) 75%, var(--surface)); }
+
+.floorplan__tile { cursor: pointer; transition: opacity 160ms ease; }
+.floorplan__tile:hover { stroke: var(--ink); stroke-width: 1.5; }
+.floorplan__tile.is-dim { opacity: 0.13; }
+.floorplan__seal { fill: var(--cinnabar); stroke: var(--surface); stroke-width: 1; pointer-events: none; transition: opacity 160ms ease; }
+.floorplan__seal.is-dim { opacity: 0; }
+.floorplan__seal--key { stroke: none; }
+.floorplan__share { pointer-events: none; }
+
+.floorplan__label { font-family: var(--font-display); font-weight: 600; fill: var(--ink); letter-spacing: 0.02em; }
+.floorplan__count { font-family: var(--font-ui); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.floorplan__count--human { fill: var(--ink-2); }
+.floorplan__label-hit { fill: transparent; }
+.floorplan__label-link { cursor: pointer; outline: none; }
+.floorplan__label-link:hover .floorplan__label { fill: var(--azurite); }
+.floorplan__label-link:focus-visible .floorplan__label-hit { stroke: var(--azurite); stroke-width: 2; }
+
+.floorplan__scale text, .floorplan__north text { font: 10.5px var(--font-ui); fill: var(--ink-3); }
+.floorplan__north text { font: 600 12px var(--font-display); fill: var(--ink-2); }
+.floorplan__scale-fill, .floorplan__north-fill { fill: var(--wall); }
+.floorplan__scale-open, .floorplan__north-open { fill: var(--surface); stroke: var(--wall); stroke-width: 1; }
+
+/* One orchestrated reveal: halls light up in turn, tiles settle into place. */
+.floorplan--reveal .floorplan__tile,
+.floorplan--reveal .floorplan__seal {
+  animation: floorplan-tile 460ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  animation-delay: var(--d, 0ms);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+@keyframes floorplan-tile {
+  from { opacity: 0; transform: scale(0.35); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .floorplan--reveal .floorplan__tile, .floorplan--reveal .floorplan__seal { animation: none; }
+}
+
+/* Tooltip content for tiles and halls. */
+.floorplan-tip__head { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; color: color-mix(in srgb, var(--surface) 70%, transparent); }
+.floorplan-tip__seal {
+  display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 2px;
+  background: var(--cinnabar); color: #fff; font: 600 10px/1 var(--font-display);
+}
+.floorplan-tip__ref { font-family: var(--font-code); }
+.floorplan-tip__text { color: color-mix(in srgb, var(--surface) 86%, transparent); }
+.floorplan-tip__private { font-style: italic; color: color-mix(in srgb, var(--surface) 70%, transparent); }
+.floorplan-tip__meta { margin-top: 3px; color: color-mix(in srgb, var(--surface) 66%, transparent); }
+
+/* ---------- Overview ---------- */
+
+.palace-hero { display: flex; flex-direction: column; gap: 14px; }
+.palace-hero__head { display: flex; align-items: baseline; gap: 16px; }
+.palace-hero__sentence { font: 500 var(--step-2)/1.45 var(--font-display); color: var(--ink); letter-spacing: 0.01em; }
+.palace-hero__link { margin-left: auto; font-size: var(--step--1); white-space: nowrap; }
+.palace-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: var(--step--1); color: var(--ink-2); }
+.palace-key__item { display: inline-flex; align-items: center; gap: 6px; }
+.palace-key__seal { width: 9px; height: 9px; border-radius: 1px; background: var(--cinnabar); }
+.palace-key__tile { width: 10px; height: 10px; border-radius: 2px; background: var(--ink-3); }
+
+.palace-overview { gap: 16px; }
+.palace-figures { padding: 2px 2px 4px; }
+.palace-dream__sentence { font-size: var(--step-1); color: var(--ink); }
+.floorplan__columns rect { fill: var(--wall); }
+
+/* ---------- Palace map page ---------- */
+
+:root {
+  /* Star map project hues (validated as a set against the surface; Global keeps the gamboge of the central hall). */
+  --star-global: #a8800f;
+  --star-1: #2d63b0;
+  --star-2: #cf4f74;
+  --star-3: #19a7a0;
+}
+:root[data-theme="dark"] {
+  --star-global: #c39a28;
+  --star-1: #4f8ae0;
+  --star-2: #e0607e;
+  --star-3: #1aa58f;
+}
+
+.palace-map { gap: 16px; }
+.palace-plan, .palace-stars { display: flex; flex-direction: column; gap: 12px; }
+.palace-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+
+.palace-toggles { display: flex; flex-wrap: wrap; gap: 6px; }
+.palace-toggle {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  color: var(--ink-2); font: 500 var(--step--1)/1 var(--font-ui); cursor: pointer;
+}
+.palace-toggle:hover { border-color: var(--line-strong); color: var(--ink); }
+.palace-toggle[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.palace-toggle__swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.palace-toggle__swatch--dot { border-radius: 50%; background: var(--c); }
+.palace-toggle__swatch--hollow { background: transparent; box-shadow: inset 0 0 0 1.5px var(--c); }
+.palace-toggle__count { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.palace-halls__name { font: 600 var(--step-0)/1.3 var(--font-display); color: var(--ink); }
+.palace-halls__name--global { color: color-mix(in srgb, var(--gamboge) 70%, var(--ink)); }
+.palace-halls__mix { width: 40%; min-width: 160px; vertical-align: middle !important; }
+.palace-halls .proportion { height: 8px; }
+
+.palace-stars__note { flex: 1 1 360px; min-width: 0; }
+
+.starmap { position: relative; width: 100%; }
+.starmap__svg { display: block; width: 100%; cursor: grab; user-select: none; }
+.starmap__svg:active { cursor: grabbing; }
+.starmap__frame { fill: var(--surface); stroke: var(--line); }
+.starmap__point { fill: var(--c); stroke: var(--surface); stroke-width: 1; cursor: pointer; transition: opacity 160ms ease; }
+.starmap__point--hollow { fill: var(--surface); stroke: var(--c); stroke-width: 1.4; }
+.starmap__point:hover { stroke: var(--ink); stroke-width: 1.5; }
+.starmap__point.is-dim { opacity: 0.12; }
+.palace-categories__missing { margin-top: 12px; }
+.floorplan__eave { fill: none; stroke: color-mix(in srgb, var(--gamboge) 70%, transparent); stroke-width: 1; }
+:root[data-theme="dark"] .floorplan__tile { fill-opacity: 0.86; }
