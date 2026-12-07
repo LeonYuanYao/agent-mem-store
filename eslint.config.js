@@ -8,6 +8,22 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
+    // Browser assets of the dashboard are plain ES modules without type information.
+    files: ["src/dashboard/web/**/*.js"],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      sourceType: "module",
+      globals: Object.fromEntries([
+        "window", "document", "location", "history", "localStorage", "navigator", "console",
+        "fetch", "URL", "URLSearchParams", "Node", "HTMLElement", "Event", "HashChangeEvent",
+        "KeyboardEvent", "ResizeObserver", "IntersectionObserver", "matchMedia", "getComputedStyle",
+        "requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout",
+        "setInterval", "clearInterval", "performance", "Intl", "AbortController", "Blob",
+        "devicePixelRatio", "Path2D", "DOMParser", "CustomEvent", "MouseEvent"
+      ].map((name) => [name, "readonly"]))
+    }
+  },
+  {
     files: ["**/*.ts"],
     languageOptions: {
       parserOptions: {
