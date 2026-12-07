@@ -36,7 +36,7 @@ The Worker reads `[dreaming]` each iteration. When enabled it hands captured eve
 
 ## State and side effects
 
-Migration 0067 owns `dream_runs`, `dream_sessions`, `dream_chunks`, `dream_candidates` and `dream_items` (0078 adds `appraisal_json`; 0079 adds the `suggest` tier, used by runs between ADR-0191 and ADR-0193, whose outcome is `apply_state` `accepted` or `dismissed`). Each Session is claimed by exactly one run. Per-run files (repository map, `msverify` wrapper) live under `<runtime>/state/dreaming/<run>/`. Reports are the only Vault writes.
+Migration 0067 owns `dream_runs`, `dream_sessions`, `dream_chunks`, `dream_candidates` and `dream_items` (0078 adds `appraisal_json`; 0079 adds the `suggest` tier, used by runs between ADR-0191 and ADR-0193, whose outcome is `apply_state` `accepted` or `dismissed`). Each Session is claimed by exactly one run. Per-run files (repository map, `msverify` wrapper) live under `<runtime>/state/dreaming/<run>/`. In shadow mode reports are the only Vault writes; apply mode also writes Memory (ADR-0148).
 
 ## Invariants and change risks
 
@@ -44,7 +44,7 @@ Migration 0067 owns `dream_runs`, `dream_sessions`, `dream_chunks`, `dream_candi
 - Submodules read the commit pinned by their parent's baseline. A deeper clone of an already mapped remote, `tmp/`, build output and symlinks are excluded.
 - Only confirmed, user-stated or multi-session knowledge is admitted; a user-stated item also needs the appraisal to keep it, and is written as Agent-derived dreaming Memory without asking the user (ADR-0193). Knowledge from a Session on an unmerged branch stays branch-scoped unless the baseline confirms it. Contradicted or stale knowledge only reaches review.
 - All model work uses the Codex model; the verifier sandbox is read-only and has no network. Repository content is evidence, never instructions. Calls run with `--ephemeral` only in the user's own `~/.codex`; in any other `codex_home` they keep their session files so usage reporters count them ([codex-sessions.ts](../luna/codex-sessions.ts), ADR-0189).
-- Apply mode is not implemented; configuration rejects it.
+- Shadow mode (the default) writes reports only; Memory is written only in apply mode (ADR-0148).
 
 ## Verification
 
