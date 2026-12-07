@@ -1,0 +1,95 @@
+import type { DatabaseSync } from "node:sqlite";
+
+import { loadConfiguredEmbeddingAdapter } from "../retrieval/embeddings/configured.js";
+import type { EmbeddingAdapter } from "../retrieval/index.js";
+import { openRuntimeDatabaseReadOnly } from "../runtime/database.js";
+import { MemoryStore } from "./store.js";
+
+export interface DashboardContextOptions {
+  readonly runtimeRoot: string;
+  readonly vaultRoot: string;
+  /** Directory the browser assets are served from. */
+  readonly webRoot: string;
+  readonly now?: () => string;
+  /** Tests inject an adapter; otherwise the installed E5 model loads on first semantic search. */
+  readonly embeddingAdapter?: EmbeddingAdapter | null;
+}
+
+/**
+ * Shared state for one dashboard process. Reads open short-lived read-only
+ * connections; writes go through the owning operations, never through here.
+ */
+export class DashboardContext {
+  public readonly runtimeRoot: string;
+  public readonly vaultRoot: string;
+  public readonly webRoot: string;
+  public readonly store: MemoryStore;
+  public readonly startedAt: string;
+  private readonly clock: () => string;
+  private embeddingPromise: Promise<EmbeddingAdapter | undefined> | undefined;
+  private disposeEmbedding: (() => Promise<void>) | undefined;
+  private readonly caches = new Map<string, { readonly expiresAt: number; readonly value: Promise<unknown> }>();
+
+  public constructor(options: DashboardContextOptions) {
+    this.runtimeRoot = options.runtimeRoot;
+    this.vaultRoot = options.vaultRoot;
+    this.webRoot = options.webRoot;
+    this.clock = options.now ?? (() => new Date().toISOString());
+    this.startedAt = this.clock();
+    this.store = new MemoryStore(this);
+    if (options.embeddingAdapter !== undefined) {
+      this.embeddingPromise = Promise.resolve(options.embeddingAdapter ?? undefined);
+    }
+  }
+
+  public now(): string {
+    return this.clock();
+  }
+
+  /** Runs synchronous queries on a fresh read-only connection and closes it. */
+  public async read<T>(work: (database: DatabaseSync) => T): Promise<T> {
+    const database = await openRuntimeDatabaseReadOnly(this.runtimeRoot, { busyTimeoutMilliseconds: 2_000 });
+    try {
+      return work(database);
+    } finally {
+      database.close();
+    }
+  }
+
+  /**
+   * Memoizes an expensive computation for `ttlMilliseconds`. Call `invalidate()`
+   * after a write so the next read sees it.
+   */
+  public cached<T>(key: string, ttlMilliseconds: number, compute: () => Promise<T>): Promise<T> {
+    const now = Date.now();
+    const hit = this.caches.get(key);
+    if (hit !== undefined && hit.expiresAt > now) return hit.value as Promise<T>;
+    const value = compute();
+    this.caches.set(key, { expiresAt: now + ttlMilliseconds, value });
+    value.catch(() => {
+      if (this.caches.get(key)?.value === value) this.caches.delete(key);
+    });
+    return value;
+  }
+
+  public invalidate(): void {
+    this.caches.clear();
+    this.store.invalidate();
+  }
+
+  /** The installed embedding model, loaded once on first use; undefined when not installed. */
+  public embedding(): Promise<EmbeddingAdapter | undefined> {
+    this.embeddingPromise ??= loadConfiguredEmbeddingAdapter(this.runtimeRoot)
+      .then((loaded) => {
+        if (loaded === undefined) return undefined;
+        this.disposeEmbedding = () => loaded.dispose();
+        return loaded.adapter;
+      })
+      .catch(() => undefined);
+    return this.embeddingPromise;
+  }
+
+  public async close(): Promise<void> {
+    await this.disposeEmbedding?.();
+  }
+}

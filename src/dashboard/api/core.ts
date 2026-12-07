@@ -1,0 +1,43 @@
+import { memoryCategoryPrecedence } from "../../memories/categories.js";
+import type { Route } from "../http.js";
+
+/** Liveness and the vocabularies the browser needs before any page renders. */
+export const coreRoutes: readonly Route[] = [
+  {
+    method: "GET",
+    pattern: "/api/health",
+    name: "health",
+    handler: (_request, context) => Promise.resolve({
+      ok: true,
+      startedAt: context.startedAt,
+      now: context.now(),
+      pid: process.pid,
+      runtimeRoot: context.runtimeRoot,
+      vaultRoot: context.vaultRoot
+    })
+  },
+  {
+    method: "GET",
+    pattern: "/api/meta",
+    name: "meta",
+    handler: async (_request, context) => {
+      const [projects, records] = await Promise.all([context.store.projects(), context.store.all()]);
+      const counts = new Map<string, number>();
+      for (const record of records) {
+        if (record.scope.projectId !== null && record.lifecycle === "active") {
+          counts.set(record.scope.projectId, (counts.get(record.scope.projectId) ?? 0) + 1);
+        }
+      }
+      return {
+        vaultRoot: context.vaultRoot,
+        vaultName: context.vaultRoot.split("/").filter(Boolean).at(-1) ?? "",
+        categories: memoryCategoryPrecedence,
+        /** Projects that hold at least one active Memory, most memories first, for pickers. */
+        projects: [...projects.values()]
+          .filter((project) => (counts.get(project.id) ?? 0) > 0)
+          .map((project) => ({ id: project.id, name: project.name, activeCount: counts.get(project.id) ?? 0 }))
+          .sort((left, right) => right.activeCount - left.activeCount || left.name.localeCompare(right.name))
+      };
+    }
+  }
+];

@@ -1659,6 +1659,11 @@ Everyday use:
   memstore capacity corpus preview --json
   memstore capacity corpus apply --file PREVIEW.json --gate DIGEST --apply
 
+Dashboard (记忆宫殿·Dashboard, a local web UI on http://127.0.0.1:7788/):
+  memstore dashboard install [--port 7788] [--apply]
+      Install a LaunchAgent that serves the dashboard now and at every login.
+  memstore dashboard serve | status | restart | open | uninstall [--apply]
+
 All operational commands accept --json. Installed commands already know their
 Vault and Runtime roots; repository-local commands require --vault and --runtime.
 Run ./install.sh --help from a checkout for prerequisites and examples.
@@ -1668,6 +1673,11 @@ async function run(arguments_: readonly string[]): Promise<void> {
   const command = arguments_[0];
   if (command === undefined || command === "help" || command === "--help" || command === "-h") {
     process.stdout.write(helpText);
+    return;
+  }
+  if (command === "dashboard") {
+    const { runDashboardCommand } = await import("../dashboard/cli.js");
+    await runDashboardCommand(arguments_.slice(1));
     return;
   }
   if (command === "hook" && arguments_[1] === "codex") {

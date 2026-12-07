@@ -1,0 +1,115 @@
+import type { InjectionStat, MemoryRecord, ProjectRecord } from "../store.js";
+import type { DashboardContext } from "../context.js";
+
+/** The list-row shape every endpoint uses when it returns Memories. */
+export interface MemorySummary {
+  readonly id: string;
+  readonly ref: number | null;
+  readonly label: string;
+  readonly scope: { readonly kind: "project" | "global"; readonly projectId: string | null; readonly projectName: string };
+  readonly authority: "human_authored" | "agent_derived";
+  readonly origin: string | null;
+  readonly sensitivity: "normal" | "private";
+  readonly lifecycle: "active" | "archived" | "tombstone";
+  readonly category: string | null;
+  readonly tags: readonly string[];
+  readonly importance: readonly string[];
+  readonly startup: string | null;
+  readonly validity: string | null;
+  /** The applicability summary, a short title-like description. */
+  readonly title: string;
+  /** Compact representation (falls back to the body). */
+  readonly text: string;
+  readonly createdAt: string | null;
+  readonly revisedAt: string;
+  readonly archivedAt: string | null;
+  readonly archiveReason: string | null;
+  readonly injections: { readonly count: number; readonly lastAt: string | null };
+  /** Set when the canonical file is missing or invalid. */
+  readonly parseError?: string;
+}
+
+export interface SummaryLookups {
+  readonly projects: ReadonlyMap<string, ProjectRecord>;
+  readonly injections: ReadonlyMap<string, InjectionStat>;
+}
+
+export async function summaryLookups(context: DashboardContext): Promise<SummaryLookups> {
+  const [projects, injections] = await Promise.all([
+    context.store.projects(),
+    context.store.injectionStats()
+  ]);
+  return { projects, injections };
+}
+
+export function projectName(projects: ReadonlyMap<string, ProjectRecord>, projectId: string | null): string {
+  if (projectId === null) return "全局";
+  return projects.get(projectId)?.name ?? projectId;
+}
+
+export function memorySummary(record: MemoryRecord, lookups: SummaryLookups): MemorySummary {
+  const memory = record.memory;
+  const injection = lookups.injections.get(record.id);
+  const text = memory === undefined
+    ? ""
+    : memory.representations.compact.text.trim() === "" ? memory.body : memory.representations.compact.text;
+  return {
+    id: record.id,
+    ref: record.ref,
+    label: record.label,
+    scope: {
+      kind: record.scope.kind,
+      projectId: record.scope.projectId,
+      projectName: record.scope.kind === "global" ? "全局" : projectName(lookups.projects, record.scope.projectId)
+    },
+    authority: record.authority,
+    origin: memory?.originKind ?? null,
+    sensitivity: record.sensitivity,
+    lifecycle: record.lifecycle,
+    category: memory?.primaryCategory ?? null,
+    tags: memory?.categoryTags ?? [],
+    importance: memory?.importanceTags ?? [],
+    startup: memory?.startup ?? null,
+    validity: memory?.validity.state ?? null,
+    title: memory?.applicability.summary ?? "",
+    text,
+    createdAt: memory?.createdAt ?? null,
+    revisedAt: record.revisedAt,
+    archivedAt: memory?.lifecycleDetails.archivedAt ?? null,
+    archiveReason: memory?.lifecycleDetails.reason ?? null,
+    injections: { count: injection?.count ?? 0, lastAt: injection?.lastAt ?? null },
+    ...(record.parseError === undefined ? {} : { parseError: record.parseError })
+  };
+}
+
+/** Summaries for every catalogued Memory. */
+export async function allSummaries(context: DashboardContext): Promise<readonly MemorySummary[]> {
+  const [records, lookups] = await Promise.all([context.store.all(), summaryLookups(context)]);
+  return records.map((record) => memorySummary(record, lookups));
+}
+
+/** ISO day (UTC+8 local calendar day of this machine) for grouping time series. */
+export function localDay(iso: string): string {
+  const date = new Date(iso);
+  const year = String(date.getFullYear());
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/** Inclusive list of local calendar days from `days - 1` days ago through today. */
+export function recentDays(now: string, days: number): string[] {
+  const end = new Date(now);
+  const result: string[] = [];
+  for (let offset = days - 1; offset >= 0; offset -= 1) {
+    const day = new Date(end.getFullYear(), end.getMonth(), end.getDate() - offset);
+    result.push(localDay(day.toISOString()));
+  }
+  return result;
+}
+
+/** Start of the local day `days - 1` days ago, as an ISO instant, for SQL range filters. */
+export function sinceDays(now: string, days: number): string {
+  const end = new Date(now);
+  return new Date(end.getFullYear(), end.getMonth(), end.getDate() - (days - 1)).toISOString();
+}
