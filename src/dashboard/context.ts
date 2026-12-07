@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { EmbeddingAdapter } from "../retrieval/index.js";
 import { openRuntimeDatabaseReadOnly } from "../runtime/database.js";
+import { startEmbeddingProcess } from "./embedder.js";
 import { MemoryStore } from "./store.js";
 
 const embeddingIdleMilliseconds = 10 * 60 * 1000;
@@ -14,6 +15,8 @@ export interface DashboardContextOptions {
   readonly now?: () => string;
   /** Tests inject an adapter; otherwise the installed E5 model loads on first semantic search. */
   readonly embeddingAdapter?: EmbeddingAdapter | null;
+  /** How long the embedding process may sit idle before it is ended; ten minutes by default. */
+  readonly embeddingIdleMilliseconds?: number;
 }
 
 /**
@@ -31,6 +34,7 @@ export class DashboardContext {
   private disposeEmbedding: (() => Promise<void>) | undefined;
   private embeddingUsedAt = 0;
   private embeddingTimer: NodeJS.Timeout | undefined;
+  private readonly embeddingIdleMilliseconds: number;
   private readonly caches = new Map<string, { readonly expiresAt: number; readonly value: Promise<unknown> }>();
 
   public constructor(options: DashboardContextOptions) {
@@ -40,6 +44,7 @@ export class DashboardContext {
     this.clock = options.now ?? (() => new Date().toISOString());
     this.startedAt = this.clock();
     this.store = new MemoryStore(this);
+    this.embeddingIdleMilliseconds = options.embeddingIdleMilliseconds ?? embeddingIdleMilliseconds;
     if (options.embeddingAdapter !== undefined) {
       this.embeddingPromise = Promise.resolve(options.embeddingAdapter ?? undefined);
     }
@@ -81,22 +86,42 @@ export class DashboardContext {
   }
 
   /**
-   * The installed embedding model, loaded on first use and unloaded again after
-   * ten idle minutes so the background service stays small; undefined when not installed.
+   * The installed embedding model, served by a child process that starts on first
+   * use and ends after ten idle minutes, so the resident service stays small (the
+   * model runtime keeps its native memory even after disposal). Undefined when no
+   * model is installed.
    */
   public embedding(): Promise<EmbeddingAdapter | undefined> {
     this.embeddingUsedAt = Date.now();
     if (this.embeddingPromise === undefined) {
-      // Loaded on demand: the model runtime is large and most visits never search semantically.
-      this.embeddingPromise = import("../retrieval/embeddings/configured.js")
-        .then(({ loadConfiguredEmbeddingAdapter }) => loadConfiguredEmbeddingAdapter(this.runtimeRoot))
-        .then((loaded) => {
-          if (loaded === undefined) return undefined;
-          this.disposeEmbedding = () => loaded.dispose();
+      const started = startEmbeddingProcess(this.runtimeRoot)
+        .then((child) => {
+          if (child === undefined) {
+            // Nothing installed (or it failed to load): allow a later retry instead of caching the miss forever.
+            setTimeout(() => {
+              if (this.embeddingPromise === started) this.embeddingPromise = undefined;
+            }, this.embeddingIdleMilliseconds).unref();
+            return undefined;
+          }
+          this.disposeEmbedding = () => child.close();
+          void child.exited.then(() => {
+            if (this.embeddingPromise === started) {
+              this.embeddingPromise = undefined;
+              this.disposeEmbedding = undefined;
+            }
+          });
           this.scheduleEmbeddingUnload();
-          return loaded.adapter;
+          const touch = () => { this.embeddingUsedAt = Date.now(); };
+          const adapter: EmbeddingAdapter = {
+            identity: child.adapter.identity,
+            embed: (texts) => { touch(); return child.adapter.embed(texts); },
+            embedQuery: (texts) => { touch(); return (child.adapter.embedQuery ?? child.adapter.embed)(texts); },
+            embedDocuments: (texts) => { touch(); return (child.adapter.embedDocuments ?? child.adapter.embed)(texts); }
+          };
+          return adapter;
         })
         .catch(() => undefined);
+      this.embeddingPromise = started;
     }
     return this.embeddingPromise;
   }
@@ -104,7 +129,8 @@ export class DashboardContext {
   private scheduleEmbeddingUnload(): void {
     clearTimeout(this.embeddingTimer);
     this.embeddingTimer = setTimeout(() => {
-      if (Date.now() - this.embeddingUsedAt < embeddingIdleMilliseconds) {
+      const idle = Date.now() - this.embeddingUsedAt;
+      if (idle < this.embeddingIdleMilliseconds) {
         this.scheduleEmbeddingUnload();
         return;
       }
@@ -112,7 +138,7 @@ export class DashboardContext {
       this.disposeEmbedding = undefined;
       this.embeddingPromise = undefined;
       void dispose?.().catch(() => undefined);
-    }, embeddingIdleMilliseconds);
+    }, this.embeddingIdleMilliseconds);
     this.embeddingTimer.unref();
   }
 

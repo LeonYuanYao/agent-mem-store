@@ -15,6 +15,9 @@ operations as the CLI and MCP; it owns no domain policy.
 - [context.ts](context.ts) — per-process state: read-only database access, caches, lazy embedding model.
 - [store.ts](store.ts) — every catalogued Memory with its parsed canonical file (cached by mtime), Projects, injection counts.
 - [api/](api/) — one module per area, each exporting `routes`; [api/index.ts](api/index.ts) registers them.
+- [embedder.ts](embedder.ts) and [embedder-main.ts](embedder-main.ts) — semantic search embeds queries in a child
+  process that starts on first use and exits after ten idle minutes: the model runtime keeps its native
+  memory after disposal, so it never loads into the resident server.
 - [cli.ts](cli.ts) and [launch-agent.ts](launch-agent.ts) — `memstore dashboard serve|install|uninstall|status|restart|open`.
 - [web/](web/) — browser assets: plain ES modules, no build step. `app.js` is the shell and router;
   `lib/` holds shared components; `pages/` holds one module per route.
@@ -43,7 +46,8 @@ The dashboard reuses `operations/recall.ts` for search, `operations/status.ts` a
 
 ## State and side effects
 
-Read-only except explicit writes through operations. Search through `executeRecall` records an
+Read-only except explicit writes through operations. The server starts at about 120 MB and stays a few
+hundred MB; the embedding child takes about 1.3 GB only while semantic search is in use. Search through `executeRecall` records an
 explicit retrieval receipt (caller identity `dashboard`), like `memstore recall search`.
 The LaunchAgent `com.leonyuanyaoyao.memstore.dashboard` runs `dist/cli/main.js dashboard serve`
 and logs to `<runtime>/state/dashboard.log`. After `pnpm build`, run `memstore dashboard restart`
