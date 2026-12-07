@@ -17,7 +17,11 @@ export const LIFECYCLE_LABELS = { active: "在用", archived: "已归档", tombs
 export const STARTUP_LABELS = { auto: "按相关性注入", always: "总是注入", never: "不自动注入" };
 export const VALIDITY_LABELS = { valid: "有效", review_due: "待复核", invalid: "失效" };
 export const SENSITIVITY_LABELS = { normal: "普通", private: "私密" };
-export const CALLER_LABELS = { user_prompt: "提问时注入", session_start: "会话开场", explicit: "显式检索" };
+export const CALLER_LABELS = { user_prompt: "提问时注入", session_start: "会话开场", explicit: "显式检索", read: "读取记忆" };
+/** What a read receipt (kind `read`) did with the one Memory it names; the receipt keeps it as its query. */
+export const READ_OPERATION_LABELS = { show: "正文", provenance: "出处", related: "关联记忆" };
+/** The CLI command behind each read operation, for the note on the receipt page. */
+export const READ_OPERATION_COMMANDS = { show: "memstore recall show", provenance: "memstore recall provenance", related: "memstore recall related" };
 export const BAND_LABELS = { high: "高相关", probable: "较相关", weak: "弱相关", startup: "开场" };
 export const DREAM_STAGE_LABELS = {
   select: "挑选会话", extract: "提炼", merge: "合并", prepare: "准备", verify: "校验",

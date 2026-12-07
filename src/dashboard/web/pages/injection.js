@@ -3,9 +3,9 @@
 
 import { h } from "../lib/dom.js";
 import { legend } from "../lib/charts.js";
-import { BAND_LABELS, CALLER_LABELS, ago, dateTime, label, ms, num } from "../lib/format.js";
+import { BAND_LABELS, CALLER_LABELS, READ_OPERATION_COMMANDS, ago, dateTime, label, ms, num } from "../lib/format.js";
 import { button, empty, keyValues, load, memoryRow, panel, withTooltip } from "../lib/ui.js";
-import { BAND_COLORS, EMPTY_REASON_LABELS, OMISSION_LABELS, jevLabel, reasonLabel } from "./injections.js";
+import { BAND_COLORS, EMPTY_REASON_LABELS, OMISSION_LABELS, jevLabel, readSummary, reasonLabel } from "./injections.js";
 
 /** Timing keys in pipeline order; values are milliseconds. */
 const STAGES = [
@@ -34,6 +34,7 @@ export default async function render({ root, params, app }) {
 }
 
 function view(receipt, app) {
+  if (receipt.callerKind === "read") return readView(receipt);
   const selected = receipt.items.filter((item) => item.outcome === "selected");
   const omitted = receipt.items.filter((item) => item.outcome !== "selected");
   return [
@@ -48,6 +49,38 @@ function view(receipt, app) {
         : empty("这次没有注入记忆", receipt.emptyReason ? `原因：${EMPTY_REASON_LABELS[receipt.emptyReason] ?? receipt.emptyReason}。` : null)
     }),
     omitted.length ? omittedPanel(omitted, receipt) : null
+  ];
+}
+
+/**
+ * A read of one Memory by its ID (`recall show`, `provenance`, `related`, or the MCP tools). The
+ * receipt records that the Memory was used; nothing was searched or ranked, so there is no query,
+ * timing breakdown, relevance band or score to show.
+ */
+function readView(receipt) {
+  const item = receipt.items.find((candidate) => candidate.outcome === "selected") ?? receipt.items[0];
+  const command = READ_OPERATION_COMMANDS[receipt.query];
+  return [
+    panel({
+      title: "读取",
+      body: h("div", { class: "stack act-receipt-head" },
+        h("p", null, readSummary(receipt.query, item?.memory?.label ?? item?.memoryId)),
+        h("p", { class: "muted small" },
+          "agent 或命令行按编号读取一条记忆时，也会写一张回执，记下这条记忆被用过一次。读取不经过检索排序，所以没有查询文本、相关度和分数。"),
+        keyValues([
+          ["时间", h("span", { title: receipt.createdAt }, dateTime(receipt.createdAt))],
+          ["类型", label(CALLER_LABELS, receipt.callerKind)],
+          command ? ["对应命令", h("code", null, command)] : null,
+          ["读取内容", `约 ${num(receipt.tokens)} tokens`],
+          ["来源", h("span", { class: "mono small" }, receipt.callerIdentity)],
+          ["回执", h("span", { class: "mono small" }, receipt.receiptId)]
+        ]))
+    }),
+    panel({
+      title: "读取的记忆",
+      flush: Boolean(item?.memory),
+      body: item ? itemRow(item, { read: true }) : empty("回执里没有记忆", null)
+    })
   ];
 }
 
@@ -133,7 +166,12 @@ function itemMeta(item) {
   ];
 }
 
-function itemRow(item) {
+function readMeta(item) {
+  return [h("span", { title: "读取时的表示形式和 token 数" }, `${item.representation} · ${num(item.tokens)} tokens`)];
+}
+
+function itemRow(item, { read = false } = {}) {
+  const meta = read ? readMeta(item) : itemMeta(item);
   if (!item.memory) {
     return h("div", { class: "memrow act-missing" },
       h("span", { class: "memrow__bar", style: { background: "var(--line-strong)" } }),
@@ -141,10 +179,10 @@ function itemRow(item) {
         h("div", { class: "memrow__title" },
           h("span", { class: "ref" }, item.memoryId),
           h("span", { class: "memrow__title-text muted" }, "这条记忆已不在记忆目录里（可能已被清除）")),
-        h("div", { class: "memrow__meta" }, itemMeta(item))),
+        h("div", { class: "memrow__meta" }, meta)),
       h("div", { class: "memrow__side" }));
   }
-  return memoryRow(item.memory, { extraMeta: itemMeta(item), side: [] });
+  return memoryRow(item.memory, { extraMeta: meta, side: [] });
 }
 
 function omittedPanel(omitted, receipt) {

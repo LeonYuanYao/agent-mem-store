@@ -3,7 +3,7 @@
 
 import { debounce, h, mount } from "../lib/dom.js";
 import { bars, legend, proportion } from "../lib/charts.js";
-import { BAND_LABELS, CALLER_LABELS, ago, categoryColor, clip, dateTime, label, ms, num, pct, shortDate } from "../lib/format.js";
+import { BAND_LABELS, CALLER_LABELS, READ_OPERATION_LABELS, ago, categoryColor, clip, dateTime, label, ms, num, pct, shortDate } from "../lib/format.js";
 import { authorityMark, chip, empty, figures, load, pager, panel, segmented, select } from "../lib/ui.js";
 
 // ---------- Labels shared with #/injection/:id ----------
@@ -115,7 +115,7 @@ export default async function render({ root, query, app }) {
   const requested = Number(query.get("days"));
   const days = WINDOWS.includes(requested) ? requested : 30;
   const filters = {
-    kind: ["user_prompt", "session_start", "explicit"].includes(query.get("kind")) ? query.get("kind") : "all",
+    kind: ["user_prompt", "session_start", "explicit", "read"].includes(query.get("kind")) ? query.get("kind") : "all",
     injected: ["yes", "no"].includes(query.get("injected")) ? query.get("injected") : "all",
     project: query.get("project") ?? "",
     q: query.get("q") ?? "",
@@ -154,7 +154,7 @@ export default async function render({ root, query, app }) {
   const projectHost = h("span", { class: "act-filter-slot" });
   const receiptsPanel = panel({
     title: "注入记录",
-    hint: "每次提问、会话开场和显式检索各一条，点开看选中和落选的记忆",
+    hint: "每次提问、会话开场、显式检索和按编号读取记忆各一条，点开看选中和落选的记忆",
     body: h("div", { class: "stack" }, filterRow, tableHost),
     className: "act-receipts"
   });
@@ -190,7 +190,8 @@ export default async function render({ root, query, app }) {
         { value: "all", label: "全部" },
         { value: "user_prompt", label: "提问" },
         { value: "session_start", label: "会话开场" },
-        { value: "explicit", label: "显式检索" }
+        { value: "explicit", label: "显式检索" },
+        { value: "read", label: "读取记忆" }
       ], filters.kind, (value) => setFilter({ kind: value }), "检索类型"),
       segmented([
         { value: "all", label: "全部" },
@@ -374,12 +375,20 @@ function reasonList(items, color) {
     item.note ? h("span", { class: "muted small" }, item.note) : null)));
 }
 
+/** How a read receipt reads in a list: which Memory, and what was read. Its query holds the operation. */
+export function readSummary(operation, memoryLabel) {
+  const part = READ_OPERATION_LABELS[operation];
+  const target = memoryLabel ?? "一条记忆";
+  return part ? `按编号读取 ${target} 的${part}` : `按编号读取 ${target}`;
+}
+
 function sessionNote(totals) {
   const parts = [];
   if (totals.sessionStarts) {
     parts.push(`会话开场 ${num(totals.sessionStarts)} 次，其中 ${num(totals.sessionStartsWithInjection)} 次注入了记忆`);
   }
   if (totals.explicit) parts.push(`显式检索 ${num(totals.explicit)} 次`);
+  if (totals.reads) parts.push(`按编号读取记忆 ${num(totals.reads)} 次`);
   return parts.length ? `另有${parts.join("，")}，不计入柱子。` : "柱子只算提问。";
 }
 
@@ -388,7 +397,8 @@ function dayTooltip(day) {
     h("div", { class: "tooltip__title" }, shortDate(day.day)),
     h("div", null, `提问 ${num(day.prompts)} 次，有注入 ${num(day.withInjection)}（${pct(day.withInjection, day.prompts)}）`),
     day.sessionStarts ? h("div", null, `会话开场 ${num(day.sessionStarts)} 次`) : null,
-    day.explicit ? h("div", null, `显式检索 ${num(day.explicit)} 次`) : null
+    day.explicit ? h("div", null, `显式检索 ${num(day.explicit)} 次`) : null,
+    day.reads ? h("div", null, `读取记忆 ${num(day.reads)} 次`) : null
   ];
 }
 
@@ -475,7 +485,9 @@ function receiptsTable(result, app, onPage, filters) {
     h("td", { class: "act-query" },
       item.callerKind === "session_start"
         ? h("a", { class: "act-query__text muted", href: target }, "会话开场，按项目注入")
-        : h("a", { class: "act-query__text", href: target }, item.query || "（空）"),
+        : item.callerKind === "read"
+          ? h("a", { class: "act-query__text muted", href: target }, readSummary(item.query, item.readMemory?.label))
+          : h("a", { class: "act-query__text", href: target }, item.query || "（空）"),
       item.selected === 0 && item.emptyReason
         ? h("span", { class: "act-query__why" }, `没注入：${EMPTY_REASON_LABELS[item.emptyReason] ?? item.emptyReason}`)
         : null),

@@ -29,6 +29,20 @@ export interface MemorySummary {
   readonly parseError?: string;
 }
 
+/**
+ * Receipt kinds the dashboard shows. Reading one Memory by its ID (`recall show`, `provenance`,
+ * `related`, and the matching MCP tools) also writes an explicit receipt, with scope binding
+ * `identity` and the operation where a search keeps its query (retrieval/recall.ts). Those are
+ * reads, not searches, so they get their own kind.
+ */
+export const receiptKinds = ["user_prompt", "session_start", "explicit", "read"] as const;
+export type ReceiptKind = (typeof receiptKinds)[number];
+
+/** SQL for a receipt's dashboard kind; `alias` names the `retrieval_receipts` table. */
+export function receiptKindSql(alias: string): string {
+  return `CASE WHEN ${alias}.caller_kind = 'explicit' AND ${alias}.scope_binding = 'identity' THEN 'read' ELSE ${alias}.caller_kind END`;
+}
+
 export interface SummaryLookups {
   readonly projects: ReadonlyMap<string, ProjectRecord>;
   readonly injections: ReadonlyMap<string, InjectionStat>;

@@ -9,23 +9,25 @@ import {
   localDay,
   memorySummary,
   projectName,
+  receiptKindSql,
+  receiptKinds,
   recentDays,
   sinceDays,
   summaryLookups,
   type MemorySummary,
+  type ReceiptKind,
   type SummaryLookups
 } from "./shared.js";
 
 /**
- * Injection history: how retrieval receipts (one per user prompt, session start
- * or explicit recall) selected or omitted Memories. Read-only over
+ * Injection history: how retrieval receipts (one per user prompt, session start,
+ * explicit search or read of one Memory by ID) selected or omitted Memories. Read-only over
  * `retrieval_receipts` and `retrieval_receipt_items`; every query filters
  * receipts by `created_at` or `receipt_id` and reaches items through the
  * `(receipt_id, outcome, …)` index.
  */
 
-const callerKinds = ["user_prompt", "session_start", "explicit"] as const;
-type CallerKind = (typeof callerKinds)[number];
+type CallerKind = ReceiptKind;
 const bandOrder = ["high", "probable", "weak", "startup"] as const;
 const queryClip = 160;
 
@@ -135,7 +137,7 @@ function readWindow(database: DatabaseSync, since: string): {
   readonly selectedByMemory: Map<string, number>;
 } {
   const receipts = database.prepare(
-    `SELECT r.caller_kind, r.project_id, r.created_at, r.latency_ms, r.empty_reason, r.rendered_token_count,
+    `SELECT ${receiptKindSql("r")} AS caller_kind, r.project_id, r.created_at, r.latency_ms, r.empty_reason, r.rendered_token_count,
             ${jevStateSql} AS jev_state, ${jevReasonSql} AS jev_reason, ${selectedCountSql} AS selected
      FROM retrieval_receipts AS r
      WHERE r.created_at >= ?`
@@ -196,9 +198,9 @@ async function computeStats(context: DashboardContext, days: number): Promise<un
     summaryLookups(context)
   ]);
   const dayKeys = recentDays(now, days);
-  const byDay = new Map(dayKeys.map((day) => [day, { day, prompts: 0, withInjection: 0, sessionStarts: 0, sessionStartsWithInjection: 0, explicit: 0 }]));
+  const byDay = new Map(dayKeys.map((day) => [day, { day, prompts: 0, withInjection: 0, sessionStarts: 0, sessionStartsWithInjection: 0, explicit: 0, reads: 0 }]));
   const totals = {
-    prompts: 0, withInjection: 0, sessionStarts: 0, sessionStartsWithInjection: 0, explicit: 0,
+    prompts: 0, withInjection: 0, sessionStarts: 0, sessionStartsWithInjection: 0, explicit: 0, reads: 0,
     selectedItems: 0, injectedTokens: 0
   };
   const jevStates = new Map<string, { count: number; reasons: Map<string, number> }>();
@@ -234,11 +236,14 @@ async function computeStats(context: DashboardContext, days: number): Promise<un
         bucket.sessionStarts += 1;
         if (injected) bucket.sessionStartsWithInjection += 1;
       }
+    } else if (receipt.kind === "read") {
+      totals.reads += 1;
+      if (bucket !== undefined) bucket.reads += 1;
     } else {
       totals.explicit += 1;
       if (bucket !== undefined) bucket.explicit += 1;
     }
-    if (receipt.kind !== "explicit") {
+    if (receipt.kind === "user_prompt" || receipt.kind === "session_start") {
       totals.selectedItems += receipt.selected;
       totals.injectedTokens += receipt.tokens;
     }
@@ -283,7 +288,7 @@ async function computeStats(context: DashboardContext, days: number): Promise<un
   };
 }
 
-const kindSchema = z.enum(["all", ...callerKinds]);
+const kindSchema = z.enum(["all", ...receiptKinds]);
 const injectedSchema = z.enum(["all", "yes", "no"]);
 const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u, "day must be YYYY-MM-DD");
 
@@ -309,7 +314,7 @@ async function listReceipts(request: Parameters<Route["handler"]>[0], context: D
   const conditions: string[] = [];
   const parameters: SQLInputValue[] = [];
   if (kind !== "all") {
-    conditions.push("r.caller_kind = ?");
+    conditions.push(`${receiptKindSql("r")} = ?`);
     parameters.push(kind);
   }
   if (injected !== "all") {
@@ -337,7 +342,10 @@ async function listReceipts(request: Parameters<Route["handler"]>[0], context: D
     context.read((database) => {
       const total = count(database.prepare(`SELECT COUNT(*) AS total FROM retrieval_receipts AS r ${where}`).get(...parameters)?.total);
       const rows = database.prepare(
-        `SELECT r.receipt_id, r.created_at, r.caller_kind, substr(r.normalized_query, 1, ${String(queryClip * 2)}) AS query,
+        `SELECT r.receipt_id, r.created_at, ${receiptKindSql("r")} AS caller_kind, substr(r.normalized_query, 1, ${String(queryClip * 2)}) AS query,
+                (SELECT i.memory_id FROM retrieval_receipt_items AS i
+                 WHERE i.receipt_id = r.receipt_id AND i.outcome = 'selected'
+                 ORDER BY i.rank_ordinal LIMIT 1) AS first_memory_id,
                 r.project_id, r.latency_ms, r.empty_reason, r.rendered_token_count,
                 ${jevStateSql} AS jev_state, ${selectedCountSql} AS selected, ${omittedCountSql} AS omitted
          FROM retrieval_receipts AS r ${where}
@@ -348,6 +356,8 @@ async function listReceipts(request: Parameters<Route["handler"]>[0], context: D
     }),
     context.store.projects()
   ]);
+  // A read names the Memory it read; the catalog is loaded only when the page has one.
+  const records = result.rows.some((row: Row) => row.caller_kind === "read") ? await recordsById(context) : undefined;
   return {
     total: result.total,
     page,
@@ -356,12 +366,16 @@ async function listReceipts(request: Parameters<Route["handler"]>[0], context: D
     items: result.rows.map((row: Row) => {
       const projectId = optionalText(row.project_id);
       const query = clip(text(row.query), queryClip);
+      const readMemoryId = row.caller_kind === "read" ? optionalText(row.first_memory_id) : null;
       return {
         receiptId: text(row.receipt_id),
         createdAt: text(row.created_at),
         callerKind: text(row.caller_kind),
         query: query.text,
         queryTruncated: query.truncated,
+        readMemory: readMemoryId === null
+          ? null
+          : { id: readMemoryId, label: records?.get(readMemoryId)?.label ?? readMemoryId },
         projectId,
         projectName: projectId === null ? null : projectName(projects, projectId),
         selected: count(row.selected),
@@ -411,15 +425,17 @@ async function receiptDetail(receiptId: string, context: DashboardContext): Prom
       tokens: count(item.rendered_token_count)
     };
   });
+  const scopeBinding = text(row.scope_binding);
   return {
     receiptId: text(row.receipt_id),
     createdAt: text(row.created_at),
-    callerKind: text(row.caller_kind),
+    // Same rule as receiptKindSql(): a read of one Memory by ID, not a search.
+    callerKind: text(row.caller_kind) === "explicit" && scopeBinding === "identity" ? "read" : text(row.caller_kind),
     callerIdentity: text(row.caller_identity),
     query: text(row.normalized_query),
     projectId,
     projectName: projectId === null ? null : projectName(lookups.projects, projectId),
-    scopeBinding: text(row.scope_binding),
+    scopeBinding,
     latencyMs: count(row.latency_ms),
     emptyReason: optionalText(row.empty_reason),
     tokens: count(row.rendered_token_count),

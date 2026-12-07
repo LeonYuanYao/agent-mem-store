@@ -14,10 +14,13 @@ import type { MemoryRecord } from "../store.js";
 import {
   localDay,
   memorySummary,
+  receiptKindSql,
+  receiptKinds,
   recentDays,
   sinceDays,
   summaryLookups,
   type MemorySummary,
+  type ReceiptKind,
   type SummaryLookups
 } from "./shared.js";
 
@@ -231,8 +234,8 @@ function chainOrder(rows: readonly z.infer<typeof revisionRowSchema>[], currentR
   return [...ordered, ...rows.filter((row) => !seen.has(row.revision_id))];
 }
 
-const callerKinds = ["user_prompt", "session_start", "explicit"] as const;
-type CallerKind = typeof callerKinds[number];
+const callerKinds = receiptKinds;
+type CallerKind = ReceiptKind;
 
 const injectionTotalsRowSchema = z.object({ caller_kind: z.string(), outcome: z.string(), count: z.number() });
 const injectionDayRowSchema = z.object({ caller_kind: z.string(), created_at: z.string() });
@@ -260,14 +263,14 @@ function injectionHistory(context: DashboardContext, memoryId: string) {
     const since = sinceDays(now, 30);
     const { totals, dayRows, items } = await context.read((database) => ({
       totals: database.prepare(
-        `SELECT receipt.caller_kind AS caller_kind, item.outcome AS outcome, COUNT(*) AS count
+        `SELECT ${receiptKindSql("receipt")} AS caller_kind, item.outcome AS outcome, COUNT(*) AS count
          FROM retrieval_receipts AS receipt
          CROSS JOIN retrieval_receipt_items AS item
            ON item.receipt_id = receipt.receipt_id AND item.memory_id = ?
-         GROUP BY receipt.caller_kind, item.outcome`
+         GROUP BY 1, item.outcome`
       ).all(memoryId).map((row) => injectionTotalsRowSchema.parse(row)),
       dayRows: database.prepare(
-        `SELECT receipt.caller_kind AS caller_kind, receipt.created_at AS created_at
+        `SELECT ${receiptKindSql("receipt")} AS caller_kind, receipt.created_at AS created_at
          FROM retrieval_receipts AS receipt
          CROSS JOIN retrieval_receipt_items AS item
            ON item.receipt_id = receipt.receipt_id AND item.memory_id = ?
@@ -275,7 +278,7 @@ function injectionHistory(context: DashboardContext, memoryId: string) {
       ).all(memoryId, since).map((row) => injectionDayRowSchema.parse(row)),
       items: database.prepare(
         `SELECT receipt.receipt_id AS receipt_id, receipt.created_at AS created_at,
-                receipt.caller_kind AS caller_kind, substr(receipt.normalized_query, 1, 201) AS query,
+                ${receiptKindSql("receipt")} AS caller_kind, substr(receipt.normalized_query, 1, 201) AS query,
                 item.relevance_band AS relevance_band, item.outcome AS outcome, item.score AS score,
                 item.rank_ordinal AS rank_ordinal, item.omission_reason AS omission_reason
          FROM retrieval_receipts AS receipt
@@ -299,7 +302,8 @@ function injectionHistory(context: DashboardContext, memoryId: string) {
       }
       byCaller[row.caller_kind] = entry;
     }
-    const perDay = new Map(days.map((day) => [day, { user_prompt: 0, session_start: 0, explicit: 0 } as Record<CallerKind, number>]));
+    const emptyBucket = (): Record<CallerKind, number> => ({ user_prompt: 0, session_start: 0, explicit: 0, read: 0 });
+    const perDay = new Map(days.map((day) => [day, emptyBucket()]));
     for (const row of dayRows) {
       const bucket = perDay.get(localDay(row.created_at));
       const kind = callerKinds.find((candidate) => candidate === row.caller_kind);
@@ -310,8 +314,8 @@ function injectionHistory(context: DashboardContext, memoryId: string) {
       omitted,
       byCaller,
       daily: days.map((day) => {
-        const bucket = perDay.get(day) ?? { user_prompt: 0, session_start: 0, explicit: 0 };
-        return { day, selected: bucket.user_prompt + bucket.session_start + bucket.explicit, byCaller: bucket };
+        const bucket = perDay.get(day) ?? emptyBucket();
+        return { day, selected: bucket.user_prompt + bucket.session_start + bucket.explicit + bucket.read, byCaller: bucket };
       }),
       recent: items.map((row) => ({
         receiptId: row.receipt_id,

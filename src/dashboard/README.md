@@ -43,6 +43,7 @@ The dashboard reuses `operations/recall.ts` for search, `operations/status.ts` a
 - Writes call the owning operation. They take `{ apply: boolean }`: `false` returns the operation's
   preview, `true` applies. After any POST the server clears caches (`context.invalidate()`).
 - Memories in lists use `MemorySummary` from [api/shared.ts](api/shared.ts).
+- Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`.
 
 ## State and side effects
 

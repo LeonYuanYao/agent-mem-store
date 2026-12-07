@@ -9,11 +9,11 @@ import {
   lifecycleChip, loading, memoryRow, modal, panel, scopeChip, segmented, select
 } from "../lib/ui.js";
 import {
-  AUTHORITY_LABELS, BAND_LABELS, CALLER_LABELS, ORIGIN_LABELS, SENSITIVITY_LABELS, STARTUP_LABELS,
+  AUTHORITY_LABELS, BAND_LABELS, CALLER_LABELS, ORIGIN_LABELS, READ_OPERATION_LABELS, SENSITIVITY_LABELS, STARTUP_LABELS,
   VALIDITY_LABELS, ago, clip, date, dateTime, label, num
 } from "../lib/format.js";
 
-const CALLER_COLORS = { user_prompt: "var(--azurite)", session_start: "var(--malachite)", explicit: "var(--ochre)" };
+const CALLER_COLORS = { user_prompt: "var(--azurite)", session_start: "var(--malachite)", explicit: "var(--ochre)", read: "var(--ink-3)" };
 const OMISSION_LABELS = {
   weak_relevance: "相关度不足",
   jev_below_threshold: "判定为不相关",
@@ -228,7 +228,7 @@ function injectionPanel(memory, app) {
   const chartHost = h("div", { class: "mdet-chart" });
   const anyDaily = daily.some((day) => day.selected > 0);
   if (anyDaily) {
-    const kinds = ["user_prompt", "session_start", "explicit"].filter((kind) => daily.some((day) => (day.byCaller?.[kind] ?? 0) > 0));
+    const kinds = ["user_prompt", "session_start", "explicit", "read"].filter((kind) => daily.some((day) => (day.byCaller?.[kind] ?? 0) > 0));
     mount(chartHost,
       h("div", { class: "row mdet-chart__head" },
         h("span", { class: "small muted" }, "近 30 天每天被选中的次数"),
@@ -254,12 +254,15 @@ function injectionPanel(memory, app) {
         return h("tr", { "data-href": target, onClick: (event) => { if (!(event.target instanceof HTMLElement && event.target.closest("a"))) app.navigate(target); } },
           h("td", { class: "nowrap" }, h("a", { href: target, title: dateTime(item.createdAt) }, dateTime(item.createdAt))),
           h("td", { class: "nowrap" }, label(CALLER_LABELS, item.callerKind)),
-          h("td", { class: "mdet-query" }, item.query ? clip(item.query, 80) : h("span", { class: "muted" }, "（无查询）")),
+          h("td", { class: "mdet-query" }, item.callerKind === "read"
+            ? h("span", { class: "muted" }, `按编号读取${READ_OPERATION_LABELS[item.query] ?? ""}`)
+            : item.query ? clip(item.query, 80) : h("span", { class: "muted" }, "（无查询）")),
           h("td", { class: "nowrap" }, item.outcome === "selected"
-            ? chip("选中", "ok")
+            ? chip(item.callerKind === "read" ? "已读取" : "选中", "ok")
             : h("span", { class: "muted small", title: item.omissionReason ?? "" }, `未选：${label(OMISSION_LABELS, item.omissionReason)}`)),
-          h("td", { class: "nowrap" }, label(BAND_LABELS, item.band)),
-          h("td", { class: "num" }, String((item.rank ?? 0) + 1)));
+          // A read ranks nothing; its band and rank are placeholders.
+          h("td", { class: "nowrap" }, item.callerKind === "read" ? "—" : label(BAND_LABELS, item.band)),
+          h("td", { class: "num" }, item.callerKind === "read" ? "—" : String((item.rank ?? 0) + 1)));
       }))));
   };
   if (recent.length) renderTable();
