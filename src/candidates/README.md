@@ -25,6 +25,11 @@ createAgentCandidate records a proposal; evaluateCandidate applies promotion rul
 
 Mutates candidate/evidence/verification rows and can write promoted canonical Markdown. Expiration and tombstone deletion must retain their distinct semantics.
 
+An expired Candidate keeps a body-free tombstone for `retention.candidate_tombstone_days`
+(Vault policy, default 180) before it is deleted; `loadCandidateTombstoneDays` in
+[retention.ts](retention.ts) reads it, and the weekly candidate maintenance passes it
+to `expireDueCandidates`. A changed value applies to Candidates expired afterwards.
+
 Candidates may carry a versioned retention assessment from extraction. Promotion
 copies it into the semantic-input-bound Runtime cache without another model call.
 It does not alter promotion gates, Human authority or the canonical body. Old-policy
@@ -39,7 +44,7 @@ An Agent-derived statement cannot become Human-authored through model confidence
 Run from the repository root:
 
 ```sh
-pnpm exec vitest run tests/integration/lifecycle/candidate-lifecycle.test.ts tests/integration/lifecycle/human-assertion.test.ts tests/integration/lifecycle/high-value-anomaly.test.ts
+pnpm exec vitest run tests/integration/lifecycle/candidate-lifecycle.test.ts tests/integration/lifecycle/candidate-maintenance-worker.test.ts tests/integration/lifecycle/human-assertion.test.ts tests/integration/lifecycle/high-value-anomaly.test.ts
 ```
 
 Check these test scenarios before changing behavior.

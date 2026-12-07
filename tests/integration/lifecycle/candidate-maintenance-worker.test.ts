@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 
 import { inspectCandidate } from "../../../src/candidates/index.js";
+import { initializeMemStore } from "../../../src/operations/initialize.js";
 import { openRuntimeDatabase } from "../../../src/runtime/database.js";
 import { inspectStatus } from "../../../src/operations/status.js";
 import { runNextCandidateMaintenance } from "../../../src/worker/candidate-maintenance.js";
@@ -14,10 +15,8 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-test("completed weekly governance durably runs candidate retention exactly once", async () => {
-  const root = await mkdtemp(join(tmpdir(), "memstore-candidate-maintenance-"));
-  roots.push(root);
-  const runtimeRoot = join(root, "runtime");
+/** A completed weekly governance run and one evaluated Candidate whose retention has elapsed. */
+async function seedDueCandidate(runtimeRoot: string): Promise<void> {
   const database = await openRuntimeDatabase(runtimeRoot);
   try {
     database.prepare(
@@ -61,8 +60,16 @@ test("completed weekly governance durably runs candidate retention exactly once"
   } finally {
     database.close();
   }
+}
 
-  await expect(inspectStatus({ runtimeRoot, vaultRoot: join(root, "vault") }))
+test("completed weekly governance durably runs candidate retention exactly once", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memstore-candidate-maintenance-"));
+  roots.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const vaultRoot = join(root, "vault");
+  await seedDueCandidate(runtimeRoot);
+
+  await expect(inspectStatus({ runtimeRoot, vaultRoot }))
     .resolves.toMatchObject({
       candidates: {
         waiting_count: 1,
@@ -74,6 +81,7 @@ test("completed weekly governance durably runs candidate retention exactly once"
 
   await expect(runNextCandidateMaintenance({
     runtimeRoot,
+    vaultRoot,
     now: "2026-08-10T11:00:01.000Z"
   })).resolves.toMatchObject({ state: "completed", expiredCandidateCount: 1 });
   await expect(inspectCandidate(runtimeRoot, "mscandidate_due")).resolves.toMatchObject({
@@ -83,6 +91,30 @@ test("completed weekly governance durably runs candidate retention exactly once"
   });
   await expect(runNextCandidateMaintenance({
     runtimeRoot,
+    vaultRoot,
     now: "2026-08-10T11:00:02.000Z"
   })).resolves.toEqual({ state: "empty" });
+});
+
+test("expired Candidate tombstones last retention.candidate_tombstone_days from the Vault policy", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memstore-candidate-tombstone-days-"));
+  roots.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const vaultRoot = join(root, "vault");
+  await initializeMemStore({ runtimeRoot, vaultRoot, preview: false });
+  const policyPath = join(vaultRoot, "_MemStore", "policy.toml");
+  const policy = await readFile(policyPath, "utf8");
+  expect(policy).toMatch(/^candidate_tombstone_days = 180$/mu);
+  await writeFile(policyPath, policy.replace(/^candidate_tombstone_days = 180$/mu, "candidate_tombstone_days = 30"));
+  await seedDueCandidate(runtimeRoot);
+
+  await expect(runNextCandidateMaintenance({
+    runtimeRoot,
+    vaultRoot,
+    now: "2026-08-10T11:00:01.000Z"
+  })).resolves.toMatchObject({ state: "completed", expiredCandidateCount: 1 });
+  await expect(inspectCandidate(runtimeRoot, "mscandidate_due")).resolves.toMatchObject({
+    state: "expired",
+    tombstone: { deleteAfter: "2026-09-09T11:00:01.000Z" }
+  });
 });

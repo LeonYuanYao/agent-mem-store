@@ -1,8 +1,32 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
+import { loadConfiguration } from "../configuration/index.js";
 import { openRuntimeDatabase } from "../runtime/database.js";
 import type { CandidateState } from "./index.js";
+
+export const DEFAULT_CANDIDATE_TOMBSTONE_DAYS = 180;
+
+/** `retention.candidate_tombstone_days` from the Vault policy; the default when no policy exists. */
+export async function loadCandidateTombstoneDays(request: {
+  readonly runtimeRoot: string;
+  readonly vaultRoot: string;
+}): Promise<number> {
+  let configuration: Awaited<ReturnType<typeof loadConfiguration>>;
+  try {
+    configuration = await loadConfiguration(request);
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? error.code
+      : undefined;
+    if (code === "ENOENT") return DEFAULT_CANDIDATE_TOMBSTONE_DAYS;
+    throw error;
+  }
+  if (configuration.mode !== "read_write") {
+    throw new Error("Candidate retention requires writable configuration.");
+  }
+  return configuration.policy.candidateTombstoneDays;
+}
 
 const candidateStateSchema = z.enum([
   "waiting",
@@ -108,7 +132,7 @@ export async function expireDueCandidates(request: {
   readonly tombstoneDays?: number;
 }): Promise<{ readonly expiredCandidateIds: readonly string[] }> {
   const now = z.iso.datetime().parse(request.evaluatedAt);
-  const tombstoneDays = z.number().int().positive().parse(request.tombstoneDays ?? 180);
+  const tombstoneDays = z.number().int().positive().parse(request.tombstoneDays ?? DEFAULT_CANDIDATE_TOMBSTONE_DAYS);
   const database = await openRuntimeDatabase(request.runtimeRoot);
   const expiredCandidateIds: string[] = [];
   try {

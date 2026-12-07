@@ -1583,6 +1583,7 @@ export {
   inspectCandidate,
   inspectVerificationRequest,
   listRecallEligibleMemoryIds,
+  loadCandidateTombstoneDays,
   purgeDueCandidateTombstones,
   scheduleDueCandidateExpirations
 } from "./retention.js";

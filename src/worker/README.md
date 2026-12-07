@@ -17,6 +17,12 @@ Drives capture import, distillation, candidate processing, quality, governance, 
 
 runWorker loops over runWorkerOnce. distillation.ts seals batches and consolidates sessions; governance.ts evaluates Candidates; candidate-maintenance.ts, human-conflicts.ts and session-catchup.ts handle their queues.
 
+candidate-maintenance.ts runs once after each completed weekly governance run: it
+schedules and expires Candidates, keeping tombstones for the policy's
+`retention.candidate_tombstone_days`, purges due tombstones and evaluates high-value
+anomalies. It reads the policy before changing anything, so an unreadable policy
+leaves the run for a later iteration.
+
 - [capture/README.md](../../src/capture/README.md)
 - [luna/README.md](../../src/luna/README.md)
 - [governance/README.md](../../src/governance/README.md)

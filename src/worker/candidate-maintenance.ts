@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   evaluateHighValueAnomalies,
   expireDueCandidates,
+  loadCandidateTombstoneDays,
   purgeDueCandidateTombstones,
   scheduleDueCandidateExpirations
 } from "../candidates/index.js";
@@ -21,6 +22,7 @@ export type CandidateMaintenanceResult =
 
 export async function runNextCandidateMaintenance(request: {
   readonly runtimeRoot: string;
+  readonly vaultRoot: string;
   readonly now: string;
 }): Promise<CandidateMaintenanceResult> {
   const now = z.iso.datetime().parse(request.now);
@@ -45,6 +47,8 @@ export async function runNextCandidateMaintenance(request: {
   const governanceRunId = z.string().min(1).parse(run.run_id);
   const windowStart = z.iso.datetime().parse(run.weekly_from);
   const windowEnd = z.iso.datetime().parse(run.coverage_through);
+  // Read before any change, so an unreadable policy leaves the run for a later iteration.
+  const tombstoneDays = await loadCandidateTombstoneDays(request);
   const scheduled = await scheduleDueCandidateExpirations({
     runtimeRoot: request.runtimeRoot,
     evaluatedAt: now,
@@ -56,7 +60,7 @@ export async function runNextCandidateMaintenance(request: {
     evaluatedAt: now,
     ordinaryDays: 90,
     protectedDays: 180,
-    tombstoneDays: 180
+    tombstoneDays
   });
   const purged = await purgeDueCandidateTombstones({
     runtimeRoot: request.runtimeRoot,

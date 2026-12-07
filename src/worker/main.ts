@@ -539,6 +539,7 @@ export async function runWorkerOnce(request: {
   if (scheduleExists) {
     const maintenance = await runNextCandidateMaintenance({
       runtimeRoot: request.runtimeRoot,
+      vaultRoot: request.vaultRoot,
       now
     });
     if (maintenance.state !== "empty") {
