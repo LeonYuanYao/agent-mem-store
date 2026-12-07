@@ -1675,11 +1675,6 @@ async function run(arguments_: readonly string[]): Promise<void> {
     process.stdout.write(helpText);
     return;
   }
-  if (command === "dashboard") {
-    const { runDashboardCommand } = await import("../dashboard/cli.js");
-    await runDashboardCommand(arguments_.slice(1));
-    return;
-  }
   if (command === "hook" && arguments_[1] === "codex") {
     await runCodexHook(arguments_[2]);
     return;

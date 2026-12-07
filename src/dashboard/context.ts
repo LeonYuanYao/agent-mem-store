@@ -1,6 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
 
-import { loadConfiguredEmbeddingAdapter } from "../retrieval/embeddings/configured.js";
 import type { EmbeddingAdapter } from "../retrieval/index.js";
 import { openRuntimeDatabaseReadOnly } from "../runtime/database.js";
 import { MemoryStore } from "./store.js";
@@ -88,7 +87,9 @@ export class DashboardContext {
   public embedding(): Promise<EmbeddingAdapter | undefined> {
     this.embeddingUsedAt = Date.now();
     if (this.embeddingPromise === undefined) {
-      this.embeddingPromise = loadConfiguredEmbeddingAdapter(this.runtimeRoot)
+      // Loaded on demand: the model runtime is large and most visits never search semantically.
+      this.embeddingPromise = import("../retrieval/embeddings/configured.js")
+        .then(({ loadConfiguredEmbeddingAdapter }) => loadConfiguredEmbeddingAdapter(this.runtimeRoot))
         .then((loaded) => {
           if (loaded === undefined) return undefined;
           this.disposeEmbedding = () => loaded.dispose();

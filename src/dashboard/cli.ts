@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { MemStoreCommandError, successEnvelope } from "../contracts/envelope.js";
+import { errorEnvelope, MemStoreCommandError, successEnvelope } from "../contracts/envelope.js";
 import {
   builtCliEntryPoint,
   inspectDashboardLaunchAgent,
@@ -165,4 +165,21 @@ export async function runDashboardCommand(arguments_: readonly string[]): Promis
     return;
   }
   throw new MemStoreCommandError("unknown_command", `Unknown dashboard action ${action}. Run memstore dashboard help.`);
+}
+
+/** Process entry from cli/main.ts: runs the command and reports failures like the other commands. */
+export async function runDashboardMain(arguments_: readonly string[]): Promise<void> {
+  try {
+    await runDashboardCommand(arguments_);
+  } catch (error) {
+    if (arguments_.includes("--json")) {
+      const action = arguments_.find((argument) => !argument.startsWith("-")) ?? "help";
+      process.stderr.write(`${JSON.stringify(errorEnvelope(`dashboard.${action}`, error))}\n`);
+    } else {
+      const code = error instanceof MemStoreCommandError ? `${error.code}: ` : "";
+      const message = error instanceof Error ? error.message : "Unknown MemStore error.";
+      process.stderr.write(`memstore: ${code}${message}\n`);
+    }
+    process.exitCode = 2;
+  }
 }

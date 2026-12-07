@@ -52,8 +52,9 @@ and sensitive input send a cache-clear update. This applies while durable captur
 is disabled and never enables capture, distillation or a transcript scan. Role-aware
 selection and tokenization remain in the Worker.
 
-`memstore dashboard …` is dispatched lazily to [dashboard/cli.ts](../dashboard/cli.ts) so
-ordinary commands and hooks never load the dashboard server.
+`memstore dashboard …` is routed by main.ts straight to [dashboard/cli.ts](../dashboard/cli.ts),
+without loading command.ts: the long-running dashboard then holds only the modules it uses,
+and ordinary commands and hooks never load the dashboard server.
 
 ## State and side effects
 

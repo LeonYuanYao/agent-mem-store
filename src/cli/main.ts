@@ -18,6 +18,10 @@ if (arguments_[0] === "hook" && arguments_[1] === "codex") {
     process.stderr.write(`memstore: ${code}${message}\n`);
     process.exitCode = 2;
   }
+} else if (arguments_[0] === "dashboard") {
+  // The dashboard is a long-running service: skip command.js, whose static imports load every subsystem.
+  const { runDashboardMain } = await import("../dashboard/cli.js");
+  await runDashboardMain(arguments_.slice(1));
 } else {
   await import("./command.js");
 }

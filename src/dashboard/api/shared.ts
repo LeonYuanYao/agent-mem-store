@@ -75,8 +75,9 @@ export function memorySummary(record: MemoryRecord, lookups: SummaryLookups): Me
     text,
     createdAt: memory?.createdAt ?? null,
     revisedAt: record.revisedAt,
-    archivedAt: memory?.lifecycleDetails.archivedAt ?? null,
-    archiveReason: memory?.lifecycleDetails.reason ?? null,
+    // A restored Memory can keep its old archive details in the file; they only describe archived ones.
+    archivedAt: record.lifecycle === "active" ? null : memory?.lifecycleDetails.archivedAt ?? null,
+    archiveReason: record.lifecycle === "active" ? null : memory?.lifecycleDetails.reason ?? null,
     injections: { count: injection?.count ?? 0, lastAt: injection?.lastAt ?? null },
     ...(record.parseError === undefined ? {} : { parseError: record.parseError })
   };
