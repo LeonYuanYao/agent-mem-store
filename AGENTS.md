@@ -31,7 +31,8 @@ Run focused tests from the module guide while iterating. Evidence tests are a se
 
 ## Documentation maintenance
 
-- Update a module README when its responsibilities, entry points, data ownership, invariants or validation paths change.
+- Every feature-level change updates the README of each module it touches, in the same change. A feature-level change adds or changes behavior someone can observe: a command or flag, a config key or default, a hook, a pipeline stage, an API or page, an operation's effect. A module README also changes when the module's responsibilities, entry points, data ownership, invariants or validation paths change.
+- A major change also updates the repository README, [README.md](README.md) and [README.zh-CN.md](README.zh-CN.md) together. A change is major when it changes what a user does or sees when installing, connecting, configuring or using MemStore: a new host, subsystem or learning path, a new or removed user-facing command, a changed default or data location, new install, upgrade or uninstall steps, or anything that makes a statement in the repository README untrue.
 - Keep architecture explanations in module READMEs and behavioral instructions here. Add nested AGENTS.md only for genuinely different local working rules.
 - Link to source and decisions; avoid copying entire schemas, policies or function listings.
 - Use repository-relative links and portable example paths. Do not record credentials, local account details, machine-specific paths or transient runtime statistics.
