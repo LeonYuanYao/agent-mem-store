@@ -116,13 +116,13 @@ test("archive previews without writes, applies a retained revision, and restore 
     changedAt: "2026-09-03T10:00:00.000Z"
   });
   expect(restored).toMatchObject({ state: "restored", memoryRef: "M:1" });
-  expect((await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId }))?.memory)
-    .toMatchObject({
-      authority: "human_authored",
-      lifecycle: "active",
-      lifecycleDetails: {},
-      body: "Use the internal review platform for this repository."
-    });
+  const restoredMemory = (await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId }))?.memory;
+  expect(restoredMemory).toMatchObject({
+    authority: "human_authored",
+    lifecycle: "active",
+    body: "Use the internal review platform for this repository."
+  });
+  expect(restoredMemory?.lifecycleDetails).toEqual({});
   const restoredIdentity = (await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId }))
     ?.contentIdentity;
   await expect(applyMemoryLifecycleChange({
@@ -134,6 +134,22 @@ test("archive previews without writes, applies a retained revision, and restore 
   })).resolves.toMatchObject({ state: "already_active" });
   expect((await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId }))?.contentIdentity)
     .toBe(restoredIdentity);
+
+  // Archiving again starts a new retention period instead of reusing the first one's purge date.
+  await expect(applyMemoryLifecycleChange({
+    runtimeRoot,
+    vaultRoot,
+    memory: "M:1",
+    action: "archive",
+    changedAt: "2026-11-20T10:00:00.000Z",
+    reason: "obsolete_again"
+  })).resolves.toMatchObject({ state: "archived", purgeAfter: "2027-02-20T10:00:00.000Z" });
+  expect((await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId }))?.memory.lifecycleDetails)
+    .toEqual({
+      archivedAt: "2026-11-20T10:00:00.000Z",
+      reason: "manual:obsolete_again",
+      purgeAfter: "2027-02-20T10:00:00.000Z"
+    });
 });
 
 test("restore refuses a body-free tombstone", async () => {

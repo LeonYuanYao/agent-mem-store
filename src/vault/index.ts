@@ -487,6 +487,22 @@ function mergeOwnedValues(
   return merged;
 }
 
+const lifecycleDetailKeys: ReadonlySet<string> = new Set(
+  Object.keys(frontmatterSchema.shape.memstore.shape.lifecycle_details.shape)
+);
+
+/**
+ * A lifecycle detail MemStore knows but did not write has been cleared (restore drops the archive
+ * date, reason and purge date), so only keys it does not know survive from the previous file.
+ */
+function unknownLifecycleDetails(previous: unknown): Record<string, unknown> {
+  const parsed = unknownPropertiesSchema.safeParse(previous);
+  if (!parsed.success) return {};
+  return Object.fromEntries(
+    Object.entries(parsed.data).filter(([key]) => !lifecycleDetailKeys.has(key))
+  );
+}
+
 function replaceOwnedFrontmatterBlock(
   previousFrontmatter: string,
   ownedBlock: string
@@ -663,6 +679,12 @@ function render(memory: CanonicalMemory, previousSource?: string): string {
       ? metadata
       : mergeOwnedValues(previousMemstore, metadata)
   );
+  if (memory.lifecycle !== "tombstone") {
+    mergedMetadata.lifecycle_details = {
+      ...unknownLifecycleDetails(previousMemstore.lifecycle_details),
+      ...metadata.lifecycle_details
+    };
+  }
   delete mergedMetadata.category;
   delete mergedMetadata.category_aliases;
   mergedMetadata.content_identity = identityFromOwnedContent(
