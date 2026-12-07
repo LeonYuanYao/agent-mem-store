@@ -144,6 +144,20 @@ memstore instructions dismiss M:<id>                # 不再建议这一条
 
 MCP server 提供 `memstore_search`、`memstore_get`、`memstore_provenance`、`memstore_related`、`memstore_report_irrelevant`、`memstore_archive` 和 `memstore_restore`。记忆写入通过 Skill／CLI 完成，物理删除仅通过 CLI 提供。
 
+### 记忆宫殿·Dashboard
+
+本地 Web 界面，用来查看、浏览、可视化和管理所有记忆：总览页的宫殿平面图（每个项目是一座厅，每条记忆是一块按类别着色的地砖）、带筛选的记忆库、记忆详情（正文、修订历史、出处、注入记录、相似记忆）、搜索、语义星图、项目、注入记录、Dreaming 运行、待处理事项和系统状态。归档、恢复、改作用域和新建用户手写记忆都走和 CLI 相同的「先预览、再应用」操作。
+
+首次安装一次，之后每次登录自动启动：
+
+```sh
+memstore dashboard install            # 预览
+memstore dashboard install --apply    # 写入 LaunchAgent 并启动
+memstore dashboard open               # http://127.0.0.1:7788/
+```
+
+`memstore dashboard status|restart|uninstall [--apply]` 管理服务，`memstore dashboard serve [--port N]` 在前台运行。服务只监听 127.0.0.1，拒绝发往其他主机名的请求和来自其他来源的写请求。重新构建 MemStore 之后执行 `memstore dashboard restart`。详见 [src/dashboard/README.md](src/dashboard/README.md)。
+
 ### 存储、治理与保留策略
 
 | 位置 | 用途 |

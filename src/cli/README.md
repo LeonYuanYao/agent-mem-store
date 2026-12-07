@@ -52,6 +52,9 @@ and sensitive input send a cache-clear update. This applies while durable captur
 is disabled and never enables capture, distillation or a transcript scan. Role-aware
 selection and tokenization remain in the Worker.
 
+`memstore dashboard …` is dispatched lazily to [dashboard/cli.ts](../dashboard/cli.ts) so
+ordinary commands and hooks never load the dashboard server.
+
 ## State and side effects
 
 Can start background services and invoke mutating operations. Hook context injection uses worker IPC; model distillation stays in background work.

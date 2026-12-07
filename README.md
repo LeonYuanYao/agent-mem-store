@@ -230,6 +230,30 @@ The MCP server exposes `memstore_search`, `memstore_get`, `memstore_provenance`,
 `memstore_restore`, and `memstore_rescope`. Remembering uses the Skill/CLI path;
 physical deletion is CLI-only.
 
+### Dashboard (记忆宫殿·Dashboard)
+
+A local web UI for browsing, visualizing and managing every memory: an overview
+with the palace floor plan (projects as halls, memories as tiles colored by
+category), the memory library with filters, memory detail (body, revisions,
+provenance, injection history, similar memories), search, a semantic star map,
+projects, injection history, dreaming runs, pending items and system health.
+Archive, restore, rescope and new Human-authored memories go through the same
+preview-then-apply operations as the CLI.
+
+Install it once; it then starts at every login:
+
+```sh
+memstore dashboard install            # preview
+memstore dashboard install --apply    # write the LaunchAgent and start it
+memstore dashboard open               # http://127.0.0.1:7788/
+```
+
+`memstore dashboard status|restart|uninstall [--apply]` manage the service, and
+`memstore dashboard serve [--port N]` runs it in the foreground. It listens on
+127.0.0.1 only and rejects requests addressed to other hosts or writes from other
+origins. After rebuilding MemStore, run `memstore dashboard restart`. See
+[src/dashboard/README.md](src/dashboard/README.md).
+
 ### Storage, governance, and retention
 
 | Location | Purpose |
