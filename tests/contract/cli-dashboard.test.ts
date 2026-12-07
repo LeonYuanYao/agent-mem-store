@@ -38,6 +38,14 @@ test("memstore dashboard help lists the subcommands", async () => {
   expect(main.stdout).toContain("memstore dashboard install");
 });
 
+test("--help after any subcommand prints the help instead of an unknown-option error", async () => {
+  for (const command of [["dream", "--help"], ["recall", "show", "-h"], ["project", "list", "--help"]]) {
+    const { stdout } = await execFileAsync(process.execPath, ["--import", "tsx", "src/cli/main.ts", ...command]);
+    expect(stdout).toContain("memstore dream run --project-id ID");
+    expect(stdout).toContain("memstore recall show M:123");
+  }
+});
+
 test("memstore dashboard serve refuses non-loopback hosts", async () => {
   await expect(execFileAsync(process.execPath, [
     "--import", "tsx", "src/cli/main.ts", "dashboard", "serve",

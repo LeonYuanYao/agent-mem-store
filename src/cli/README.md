@@ -71,6 +71,8 @@ Keep stdout machine-readable for JSON and hook output. Agents often merge stderr
 into it, so main.ts drops Node's `node:sqlite` experimental warning; that only
 works because everything after it loads by dynamic import (ADR-0178). Do not pull expensive model/index initialization into lightweight hooks. Preserve preview/apply semantics, exit codes and documented command parity.
 
+Subcommands parse their options strictly, so `run()` answers `help`, `--help` or `-h` anywhere in the arguments with the help text before any parsing; `dashboard` keeps its own help. List a user-facing command in `helpText` when you add one.
+
 ## Verification
 
 Run from the repository root:

@@ -1645,11 +1645,8 @@ Everyday use:
   memstore remember assert --scope project|global --text TEXT
   memstore remember doc --file DOC.md | --lark URL [--title TEXT] [--scope project|global]
   memstore recall search QUERY
-  memstore rules [all]
-  memstore rules accept ID [--text TEXT] [--scope project|global] [--preview]
-  memstore rules dismiss ID
-      Rules of yours that dreaming found; accepted ones become your own Memory.
-  memstore recall sources M:123
+  memstore recall show M:123 [--detail compact|standard|full]
+  memstore recall provenance M:123 | related M:123 | sources M:123
   memstore archive M:123 [--reason TEXT] [--apply]
   memstore rescope M:123 --scope global|project [--project-id ID] [--reason TEXT] [--apply]
   memstore restore M:123 [--apply]
@@ -1659,19 +1656,45 @@ Everyday use:
   memstore capacity corpus preview --json
   memstore capacity corpus apply --file PREVIEW.json --gate DIGEST --apply
 
+Learning:
+  memstore remember extract --from current-turn|current-session|turn:ID|file:PATH [--scope project|global]
+  memstore dream status | digest [--since ISO]
+  memstore dream run --project-id ID
+  memstore dream report [RUN_ID]
+  memstore dream apply RUN_ID|--from YYYY-MM-DD [--preview]
+  memstore dream rollback [RUN_ID] [--apply]
+  memstore instructions [--refresh] | instructions dismiss M:123
+  memstore rules [all] | rules accept ID [--text TEXT] [--scope project|global] | rules dismiss ID
+      Rule suggestions left by dreaming runs before ADR-0193.
+
+Projects:
+  memstore project status | list | collisions
+  memstore project register --path DIR [--name NAME] [--preview]
+  memstore project route-session --session-id ID --project-id ID [--preview]
+
+Maintenance:
+  memstore operation retry ID [--preview]
+  memstore runtime backup --output PATH
+  memstore portability readiness | pause | resume
+  memstore integration upgrade [--preview]
+  memstore integration rollback-cutover --backup CUTOVER_MANIFEST
+  memstore integration uninstall [--preview]
+
 Dashboard (记忆宫殿·Dashboard, a local web UI on http://127.0.0.1:7788/):
   memstore dashboard install [--port 7788] [--apply]
       Install a LaunchAgent that serves the dashboard now and at every login.
   memstore dashboard serve | status | restart | open | uninstall [--apply]
 
-All operational commands accept --json. Installed commands already know their
-Vault and Runtime roots; repository-local commands require --vault and --runtime.
+All operational commands accept --json; --help anywhere prints this text.
+Installed commands already know their Vault and Runtime roots; repository-local
+commands require --vault and --runtime.
 Run ./install.sh --help from a checkout for prerequisites and examples.
 `;
 
 async function run(arguments_: readonly string[]): Promise<void> {
   const command = arguments_[0];
-  if (command === undefined || command === "help" || command === "--help" || command === "-h") {
+  // Subcommands parse their options strictly, so `--help` after one would be an unknown option.
+  if (command === undefined || command === "help" || arguments_.includes("--help") || arguments_.includes("-h")) {
     process.stdout.write(helpText);
     return;
   }
