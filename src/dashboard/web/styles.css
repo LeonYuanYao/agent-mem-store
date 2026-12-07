@@ -27,13 +27,18 @@
   --cinnabar-soft: #f2dcd7;
   --ochre: #94653a;
 
-  --cat-safety_data_integrity: #b23a2a;
-  --cat-applicability_limitation: #94653a;
-  --cat-preference_constraint: #a3456c;
-  --cat-architecture_contract: #2e5e8c;
-  --cat-failure_recovery_hazard: #c08f12;
-  --cat-workflow_environment_toolchain: #3c876f;
-  --cat-durable_reference: #5f6a8a;
+  /*
+   * Category hues stay near their pigments but are stepped so any two remain distinct under
+   * protan/deutan simulation (OKLab ΔE ≥ 8 for every pair in light, ≥ 7.5 in dark, where the
+   * legend, tooltips and the map's category highlight carry identity too) and to normal vision (≥ 15).
+   */
+  --cat-safety_data_integrity: #d35058;
+  --cat-applicability_limitation: #915912;
+  --cat-preference_constraint: #962e5c;
+  --cat-architecture_contract: #09588b;
+  --cat-failure_recovery_hazard: #bc8800;
+  --cat-workflow_environment_toolchain: #1b8d79;
+  --cat-durable_reference: #6e74b6;
   --cat-unknown: #9aa5a3;
 
   --font-ui: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
@@ -75,13 +80,13 @@
   --cinnabar-soft: #43231e;
   --ochre: #c99363;
 
-  --cat-safety_data_integrity: #e2705c;
-  --cat-applicability_limitation: #c99363;
-  --cat-preference_constraint: #d77aa0;
-  --cat-architecture_contract: #79a7d6;
-  --cat-failure_recovery_hazard: #e0b63e;
-  --cat-workflow_environment_toolchain: #62b89b;
-  --cat-durable_reference: #9aa4c4;
+  --cat-safety_data_integrity: #df6d6f;
+  --cat-applicability_limitation: #9c5e32;
+  --cat-preference_constraint: #af4f9e;
+  --cat-architecture_contract: #1370d1;
+  --cat-failure_recovery_hazard: #b69000;
+  --cat-workflow_environment_toolchain: #30a593;
+  --cat-durable_reference: #898ed2;
   --cat-unknown: #6d7c7b;
   --shadow-pop: 0 12px 32px rgb(0 0 0 / 45%), 0 2px 6px rgb(0 0 0 / 30%);
 }
