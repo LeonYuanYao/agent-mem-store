@@ -4,6 +4,9 @@
  * by local score and by rank fusion that existed when the prompt was asked, plus what was injected. Each relevant
  * Memory is then traced through that prompt's receipt: injected, already in context, rejected
  * by Jev, cut by item limits, judged weak by the local gate, or never examined.
+ * Recall is also split by Memory scope: Global Memories are mostly rules that hold in every
+ * session, which the instruction files carry (ADR-0181), and the labeler marks them relevant to
+ * nearly any prompt, so the Project figure is the one that tracks recall of task knowledge.
  *
  *   tsx scripts/audit-recall.ts --out DIR [--since ISO] [--sample 40] [--neighbors 12] [--model gpt-6.1-terra] [--effort medium]
  *
@@ -22,7 +25,8 @@ import { loadRetrievalSnapshot } from "../src/retrieval/snapshot.js";
 import { labelRelevance, type Label } from "./lib/relevance-labels.js";
 
 type Stage = "injected" | "already_present" | "jev_rejected" | "limit" | "jev_unavailable" | "local_weak" | "unavailable" | "not_examined";
-interface Pair { memoryId: string; memoryRef: number | null; text: string; stage: Stage; jevScore?: number; label?: Label }
+type Scope = "global" | "project";
+interface Pair { memoryId: string; memoryRef: number | null; text: string; stage: Stage; jevScore?: number; scope?: Scope; label?: Label }
 interface AuditCase { id: string; at: string; prompt: string; recent: string[]; candidates: Pair[] }
 
 const { values } = parseArgs({ options: {
@@ -63,8 +67,9 @@ async function buildCases(): Promise<AuditCase[]> {
   const casesPath = join(out, "cases.json");
   if (existsSync(casesPath)) return JSON.parse(readFileSync(casesPath, "utf8")) as AuditCase[];
   const database = new DatabaseSync(join(runtime, "state", "memstore.sqlite"), { readOnly: true });
-  const catalog = new Map(database.prepare("SELECT memory_id, memory_ref, canonical_path FROM memory_catalog WHERE lifecycle = 'active'").all()
-    .map(row => [String(row.memory_id), { ref: typeof row.memory_ref === "number" ? row.memory_ref : null, ...frontmatterAndBody(String(row.canonical_path)) }]));
+  const catalog = new Map(database.prepare("SELECT memory_id, memory_ref, scope_kind, canonical_path FROM memory_catalog WHERE lifecycle = 'active'").all()
+    .map(row => [String(row.memory_id), { ref: typeof row.memory_ref === "number" ? row.memory_ref : null, scope: String(row.scope_kind) as Scope,
+      ...frontmatterAndBody(String(row.canonical_path)) }]));
   const receipts = database.prepare(`SELECT receipt_id, created_at, caller_identity, project_id, normalized_query, empty_reason FROM retrieval_receipts
     WHERE caller_kind = 'user_prompt' AND created_at >= ? AND project_id IS NOT NULL ORDER BY created_at`).all(since);
   const itemsOf = database.prepare("SELECT memory_id, outcome, omission_reason, reasons_json FROM retrieval_receipt_items WHERE receipt_id = ?");
@@ -106,7 +111,7 @@ async function buildCases(): Promise<AuditCase[]> {
       const memory = catalog.get(memoryId);
       if (memory?.body === undefined) return [];
       const item = receiptItems.get(memoryId);
-      return [{ memoryId, memoryRef: memory.ref, text: memory.body, stage: stageOf(item),
+      return [{ memoryId, memoryRef: memory.ref, text: memory.body, stage: stageOf(item), scope: memory.scope,
         ...(item !== undefined && Number.isFinite(item.jevScore) ? { jevScore: item.jevScore } : {}) }];
     });
     if (candidates.length > 0) cases.push({ id: entry.id, at: entry.at, prompt: entry.prompt, recent: entry.recent, candidates });
@@ -132,15 +137,25 @@ function report(cases: AuditCase[], labeling: { readonly batches: number; readon
   const promptsWithRelevant = new Set(relevant.map(({ entry }) => entry.id));
   const promptsServed = new Set(relevant.filter(({ pair }) => served(pair.stage)).map(({ entry }) => entry.id));
   const noisyPrompts = new Set(injected.filter(({ pair }) => pair.label === "irrelevant").map(({ entry }) => entry.id));
+  const recallOf = (scope: Scope): { relevant: number; served: number; recall: string } => {
+    const scoped = relevant.filter(({ pair }) => pair.scope === scope);
+    const scopedServed = scoped.filter(({ pair }) => served(pair.stage)).length;
+    return { relevant: scoped.length, served: scopedServed, recall: percent(scopedServed, scoped.length) };
+  };
+  const recallByScope = { project: recallOf("project"), global: recallOf("global") };
   const summary = {
     since, generatedAt: new Date().toISOString(), model: values.model, prompts: cases.length, pairs: pairs.length,
     relevant: relevant.length, recall: percent(relevant.filter(({ pair }) => served(pair.stage)).length, relevant.length),
-    stages, injected: injected.length, precision: percent(injected.filter(({ pair }) => pair.label === "relevant").length, injected.length),
+    recallByScope, stages, injected: injected.length, precision: percent(injected.filter(({ pair }) => pair.label === "relevant").length, injected.length),
     promptsServed: `${String(promptsServed.size)}/${String(promptsWithRelevant.size)}`, noisyPrompts: noisyPrompts.size,
     labelingBatches: labeling.batches, labelingFailedBatches: labeling.failedBatches
   };
   writeFileSync(join(out, "summary.json"), JSON.stringify(summary, null, 1));
-  const missed = relevant.filter(({ pair }) => !served(pair.stage)).slice(0, 8);
+  // Project misses first: Global rules missed on many prompts would otherwise fill the examples.
+  const missed = relevant.filter(({ pair }) => !served(pair.stage))
+    .sort((left, right) => Number(left.pair.scope === "global") - Number(right.pair.scope === "global")).slice(0, 8);
+  const scopeLine = (name: string, figure: { relevant: number; served: number; recall: string }): string =>
+    `${name} ${String(figure.served)}/${String(figure.relevant)}（${figure.recall}）`;
   const failure = labeling.failedBatches === 0 ? [] : [
     `**⚠️ 标注失败 ${String(labeling.failedBatches)}/${String(labeling.batches)} 批，下面的数字不完整，不能当作本期结果。**` +
     "用同一命令重跑可续跑；失败原因见 out 目录的 `labeling-errors.log`。", ""];
@@ -148,19 +163,32 @@ function report(cases: AuditCase[], labeling: { readonly batches: number; readon
     `**MemStore 召回审计**（${since.slice(0, 10)} 起，${values.model} 标注）`, "", ...failure,
     `抽样 ${String(cases.length)} 个提问，标注 ${String(pairs.length)} 对；相关 ${String(relevant.length)} 对。`,
     `- 相关召回 ${summary.recall}（已注入或已在上下文里）；拿到相关记忆的提问 ${summary.promptsServed}`,
+    `- 按作用域：${scopeLine("项目记忆", recallByScope.project)}，${scopeLine("全局记忆", recallByScope.global)}。` +
+    "全局记忆多是每个会话都适用的规则，由全局指令文件负责（ADR-0181），召回主要看项目记忆",
     `- 注入精确率 ${summary.precision}（注入 ${String(injected.length)} 条）；带噪音的提问 ${String(noisyPrompts.size)} 个`, "",
     "**相关记忆走到了哪一步**", "",
     "| 环节 | 条数 | 占相关 |", "| --- | ---: | ---: |",
     ...(Object.keys(stageNames) as Stage[]).filter(stage => (stages[stage] ?? 0) > 0)
       .map(stage => `| ${stageNames[stage]} | ${String(stages[stage])} | ${percent(stages[stage] ?? 0, relevant.length)} |`),
     "", "**没召回的例子**",
-    ...missed.map(({ entry, pair }) => `- ${stageNames[pair.stage]}${pair.jevScore === undefined ? "" : `（Jev ${pair.jevScore.toFixed(2)}）`}：M:${String(pair.memoryRef)} ← 「${entry.prompt.replace(/\s+/gu, " ").slice(0, 40)}」`)
+    ...missed.map(({ entry, pair }) => `- ${stageNames[pair.stage]}${pair.jevScore === undefined ? "" : `（Jev ${pair.jevScore.toFixed(2)}）`}：M:${String(pair.memoryRef)}${pair.scope === "global" ? "（全局）" : ""} ← 「${entry.prompt.replace(/\s+/gu, " ").slice(0, 40)}」`)
   ];
   writeFileSync(join(out, "report.md"), `${lines.join("\n")}\n`);
   console.log(JSON.stringify(summary, null, 1));
 }
 
 const cases = await buildCases();
+// cases.json written before the scope field takes each Memory's current scope.
+if (cases.some(entry => entry.candidates.some(pair => pair.scope === undefined))) {
+  const database = new DatabaseSync(join(runtime, "state", "memstore.sqlite"), { readOnly: true });
+  const scopes = new Map(database.prepare("SELECT memory_id, scope_kind FROM memory_catalog").all()
+    .map(row => [String(row.memory_id), String(row.scope_kind) as Scope]));
+  database.close();
+  for (const entry of cases) for (const pair of entry.candidates) {
+    const scope = scopes.get(pair.memoryId);
+    if (pair.scope === undefined && scope !== undefined) pair.scope = scope;
+  }
+}
 const { labels, batches, failedBatches } = await labelRelevance({ out, cases, model: values.model, effort: values.effort, parallel: Number(values.parallel) });
 for (const entry of cases) for (const pair of entry.candidates) {
   const value = labels.get(`${entry.id}|${pair.memoryId}`);
