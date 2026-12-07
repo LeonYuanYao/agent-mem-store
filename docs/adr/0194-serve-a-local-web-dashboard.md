@@ -17,13 +17,13 @@ Decision:
   suggestions) with the same preview-then-apply step. It adds no domain policy, migrations or
   physical deletion; dream rollback is shown as a command, not run.
 - The server is Node's `http` module on loopback only (127.0.0.1:7788 by default). It answers only
-  requests whose `Host` names this machine and port, against DNS rebinding, and accepts writes only
-  with `X-MemStore-Dashboard: 1`, a JSON body and, when present, a same-origin `Origin`; it sends a
-  strict CSP and no CORS headers. There is no login: anything that can reach loopback can already
-  run `memstore`.
+  requests whose `Host` names this machine and port, against DNS rebinding; every API request must
+  carry `X-MemStore-Dashboard: 1`, which a page on another origin cannot add, and writes also need a
+  JSON body and, when present, a same-origin `Origin`. It sends a strict CSP and no CORS headers.
+  There is no login: anything that can reach loopback can already run `memstore`.
 - The browser code is plain ES modules served from `src/dashboard/web/`, with no framework, bundler
   or chart library: the repository has none, and a local tool does not need them. Stored text is
-  only ever inserted as text nodes, Markdown included.
+  only ever inserted as text nodes, Markdown included, and only http(s) links in it are clickable.
 - `memstore dashboard install --apply` writes the LaunchAgent `com.leonyuanyaoyao.memstore.dashboard`
   (RunAtLoad, KeepAlive) that runs `dist/cli/main.js dashboard serve`; `uninstall`, `status`,
   `restart` and `open` manage it. It is a separate command rather than part of `memstore setup`, so

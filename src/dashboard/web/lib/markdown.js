@@ -1,11 +1,13 @@
 // Minimal, safe Markdown renderer for memory bodies and dreaming reports.
 // Builds DOM nodes directly (no innerHTML), so stored text can never inject markup.
 // Supports headings, paragraphs, lists, fenced code, blockquotes, tables, rules,
-// inline code, bold, italic, links (http/https/obsidian only) and Obsidian [[wikilinks]] as text.
+// inline code, bold, italic, links (http/https and in-page only) and Obsidian [[wikilinks]] as text.
 
 import { h } from "./dom.js";
 
-const SAFE_LINK = /^(https?:|obsidian:|#)/i;
+// Stored text is model- or agent-written; obsidian: links could make Obsidian overwrite Vault files, so
+// only web and in-page links become clickable. The dashboard builds its own obsidian://open links.
+const SAFE_LINK = /^(https?:|#)/i;
 
 function inline(text) {
   const nodes = [];

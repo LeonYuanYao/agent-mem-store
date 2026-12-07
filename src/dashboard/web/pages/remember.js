@@ -25,7 +25,7 @@ const WARNING_TEXT = {
 
 function scopeName(app, scope, projectId) {
   if (scope === "global") return "全局";
-  return (app.meta.projects ?? []).find((project) => project.id === projectId)?.name ?? projectId;
+  return [...(app.meta.projects ?? []), ...(app.meta.otherProjects ?? [])].find((project) => project.id === projectId)?.name ?? projectId;
 }
 
 /** What the preview says will happen; shared by the inline preview and the confirm dialog. */
@@ -96,7 +96,8 @@ export default async function render({ root, query, app }) {
   function drawScope() {
     const options = [
       { value: "", label: "选择项目…" },
-      ...projects.map((project) => ({ value: project.id, label: `${project.name}（${num(project.activeCount)} 条）` }))
+      ...projects.map((project) => ({ value: project.id, label: `${project.name}（${num(project.activeCount)} 条）` })),
+      ...(app.meta.otherProjects ?? []).map((project) => ({ value: project.id, label: `${project.name}（还没有记忆）` }))
     ];
     if (state.projectId && !projects.some((project) => project.id === state.projectId)) options.unshift({ value: state.projectId, label: state.projectId });
     mount(scopeHost,

@@ -277,10 +277,11 @@ export function modal({ title, body, actions = [], wide = false, onClose }) {
 
 /**
  * Preview-then-apply flow used by every write: calls `preview()` (dry run) and shows
- * `describe(previewResult)`; the confirm button calls `apply()` and reports the outcome.
+ * `describe(previewResult)`; the confirm button stays disabled until the preview has
+ * loaded (and `canApply(previewResult)` allows it), then calls `apply()` and reports the outcome.
  */
-export function confirmAction({ title, preview, describe, confirmLabel, danger = false, apply, onDone }) {
-  const state = { busy: false };
+export function confirmAction({ title, preview, describe, confirmLabel, danger = false, apply, onDone, canApply }) {
+  const state = { busy: false, ready: false };
   const dialog = modal({
     title,
     body: loading("正在预览…"),
@@ -290,23 +291,32 @@ export function confirmAction({ title, preview, describe, confirmLabel, danger =
         label: confirmLabel,
         variant: danger ? "danger-solid" : "primary",
         onClick: async (close) => {
-          if (state.busy) return;
+          if (state.busy || !state.ready) return;
           state.busy = true;
+          confirm.disabled = true;
           try {
             const result = await apply();
             close();
             onDone?.(result);
           } catch (error) {
             state.busy = false;
+            confirm.disabled = false;
             mount(dialog.body, errorBox(error));
           }
         }
       }
     ]
   });
+  const confirm = dialog.footer.lastElementChild;
+  confirm.disabled = true;
   Promise.resolve()
     .then(() => (preview ? preview() : undefined))
-    .then((result) => mount(dialog.body, describe(result)))
+    .then((result) => {
+      mount(dialog.body, describe(result));
+      state.ready = canApply ? canApply(result) !== false : true;
+      confirm.disabled = !state.ready;
+      if (state.ready && !danger) confirm.focus();
+    })
     .catch((error) => mount(dialog.body, errorBox(error)));
   return dialog;
 }

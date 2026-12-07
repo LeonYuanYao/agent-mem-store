@@ -232,7 +232,7 @@ export async function callDashboard(
     method,
     headers: method === "POST"
       ? { "Content-Type": "application/json", "X-MemStore-Dashboard": "1", ...options.headers }
-      : { ...options.headers },
+      : { "X-MemStore-Dashboard": "1", ...options.headers },
     ...(method === "POST" ? { body: JSON.stringify(options.body ?? {}) } : {})
   });
   return { status: response.status, body: await response.json() as { ok: boolean; result?: unknown; error?: { code: string; message: string } } };

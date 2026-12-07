@@ -56,12 +56,16 @@ so the running process loads the new code; browser assets are read from disk on 
 ## Invariants and change risks
 
 - Listen on loopback only. Every request must carry a loopback `Host` for the bound port (DNS-rebinding
-  guard). Writes need `X-MemStore-Dashboard: 1`, `Content-Type: application/json` and, if present,
-  a same-origin `Origin`. Do not add CORS headers.
+  guard). Every `/api/` request, reads included, needs `X-MemStore-Dashboard: 1` (some reads write a
+  receipt or cost CPU, and a foreign page cannot add the header); writes also need
+  `Content-Type: application/json` and, if present, a same-origin `Origin`. Do not add CORS headers.
 - Static files resolve inside `web/` after `realpath`; anything else is a 404.
+- Stored Markdown only gets clickable http(s) and in-page links: an `obsidian:` URL in model-written
+  text could make Obsidian overwrite Vault files.
 - Browser code renders stored text with text nodes only (see `web/lib/dom.js`, `web/lib/markdown.js`);
   never assign stored content to `innerHTML`.
-- Keep `memstore dashboard` out of hook startup: `cli/command.ts` imports it lazily.
+- Keep `memstore dashboard` out of other commands and hooks: `cli/main.ts` routes it straight to `cli.ts`
+  by dynamic import, without loading `cli/command.ts`.
 
 ## Verification
 

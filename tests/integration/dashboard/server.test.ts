@@ -92,8 +92,27 @@ describe("dashboard server", () => {
   });
 
   test("accepts localhost as the host name", async () => {
-    const response = await raw({ path: "/api/health", headers: { Host: `localhost:${String(server.port)}` } });
+    const response = await raw({ path: "/api/health", headers: { Host: `localhost:${String(server.port)}`, "X-MemStore-Dashboard": "1" } });
     expect(response.status).toBe(200);
+  });
+
+  test("rejects API reads without the dashboard header, so a foreign page cannot trigger them", async () => {
+    // A cross-site <img> or no-cors fetch carries a loopback Host but cannot add the header.
+    for (const path of ["/api/health", "/api/search?q=keys", "/api/system/doctor?deep=1", "/api/map/semantic"]) {
+      const response = await raw({ path, headers: { Origin: "https://attacker.example" } });
+      expect(response.status, path).toBe(403);
+      expect(JSON.parse(response.body), path).toMatchObject({ error: { code: "missing_dashboard_header" } });
+    }
+    const page = await raw({ path: "/" });
+    expect(page.status).toBe(200);
+  });
+
+  test("answers malformed percent-encoding with a client error, not a crash", async () => {
+    const api = await raw({ path: "/api/memories/%E0%A4%A", headers: { "X-MemStore-Dashboard": "1" } });
+    expect(api.status).toBe(400);
+    expect(JSON.parse(api.body)).toMatchObject({ error: { code: "invalid_path" } });
+    const page = await raw({ path: "/%E0%A4%A" });
+    expect(page.status).toBe(404);
   });
 
   test("rejects writes without the dashboard header, without JSON or from a foreign origin", async () => {

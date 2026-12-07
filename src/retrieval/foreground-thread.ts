@@ -1,6 +1,7 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { z } from "zod";
 
+import { o200kTokenizer } from "../contracts/tokenizer.js";
 import { loadConfiguredEmbeddingAdapter } from "./embeddings/configured.js";
 import { startForegroundRetrievalServer } from "./foreground-ipc.js";
 import type { EmbeddingAdapter } from "./index.js";
@@ -79,6 +80,10 @@ void (async () => {
     embedDocuments: (texts) => scheduleEmbedding("documents", texts),
     embedQuery: (texts) => scheduleEmbedding("query", texts)
   };
+  // Token counting builds its rank tables on first use (about 250 ms); do it before
+  // reporting ready so the first foreground request after a restart does not pay for it.
+  startupStage = "warm_tokenizer";
+  o200kTokenizer.encode("warm");
   startupStage = "start_server";
   const server = await startForegroundRetrievalServer({
     ...configuration,

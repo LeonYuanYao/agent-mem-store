@@ -36,7 +36,17 @@ export const coreRoutes: readonly Route[] = [
         projects: [...projects.values()]
           .filter((project) => (counts.get(project.id) ?? 0) > 0)
           .map((project) => ({ id: project.id, name: project.name, activeCount: counts.get(project.id) ?? 0 }))
-          .sort((left, right) => right.activeCount - left.activeCount || left.name.localeCompare(right.name))
+          .sort((left, right) => right.activeCount - left.activeCount || left.name.localeCompare(right.name)),
+        /** Registered Projects without active memories, most recently used first, so pickers can still file into them. */
+        otherProjects: [...projects.values()]
+          .filter((project) => (counts.get(project.id) ?? 0) === 0)
+          .map((project) => ({
+            id: project.id,
+            name: project.name,
+            lastUsedAt: project.roots.reduce((latest, root) => (root.lastUsedAt > latest ? root.lastUsedAt : latest), project.lastUsedAt)
+          }))
+          .sort((left, right) => right.lastUsedAt.localeCompare(left.lastUsedAt))
+          .map(({ id, name }) => ({ id, name }))
       };
     }
   }

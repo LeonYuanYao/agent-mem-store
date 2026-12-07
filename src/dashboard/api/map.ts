@@ -145,7 +145,9 @@ const documentRowSchema = z.object({
 });
 
 /** t-SNE cost grows with n²; beyond this the map falls back to PCA. */
-const maximumTsnePoints = 2_500;
+// Exact t-SNE is quadratic and runs on the server's event loop: about 0.8 s for 613 points, so
+// about 3 s at this cap; larger corpora fall back to PCA.
+const maximumTsnePoints = 1_200;
 const layoutTtlMilliseconds = 12 * 60 * 60 * 1000;
 /**
  * Layouts depend only on the immutable vectors of one index revision and the set of

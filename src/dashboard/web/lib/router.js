@@ -24,7 +24,11 @@ export function matchRoute(routes, path) {
     if (!found) continue;
     const params = {};
     keys.forEach((key, index) => {
-      params[key] = decodeURIComponent(found[index + 1]);
+      try {
+        params[key] = decodeURIComponent(found[index + 1]);
+      } catch {
+        params[key] = found[index + 1];
+      }
     });
     return { route, params };
   }

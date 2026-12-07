@@ -80,9 +80,13 @@ export class Router {
         continue;
       }
       const params: Record<string, string> = {};
-      route.keys.forEach((key, index) => {
-        params[key] = decodeURIComponent(found[index + 1] ?? "");
-      });
+      for (const [index, key] of route.keys.entries()) {
+        try {
+          params[key] = decodeURIComponent(found[index + 1] ?? "");
+        } catch {
+          throw new HttpError(400, "invalid_path", "The request path is not valid URL encoding.");
+        }
+      }
       return { route, params };
     }
     return { route: undefined, methodMismatch };

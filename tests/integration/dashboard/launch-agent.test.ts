@@ -25,19 +25,20 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
 
-/** A fake launchd that records calls; "running" follows whether the job is loaded. */
+/** A fake launchd that records calls; the loaded job answers health checks on its plist's port. */
 function fakeLaunchd(options: { readonly loaded?: boolean; readonly healthy?: boolean } = {}) {
   const calls: string[] = [];
   let loaded = options.loaded ?? false;
+  let servedPort: number | undefined;
   const adapters: LaunchAgentAdapters = {
     isLoaded: (service) => {
       calls.push(`isLoaded ${service}`);
       return Promise.resolve(loaded);
     },
-    bootstrap: (domain, path) => {
+    bootstrap: async (domain, path) => {
       calls.push(`bootstrap ${domain} ${path}`);
       loaded = true;
-      return Promise.resolve();
+      servedPort = Number(/<string>--port<\/string><string>(\d+)<\/string>/u.exec(await readFile(path, "utf8"))?.[1]);
     },
     bootout: (service) => {
       calls.push(`bootout ${service}`);
@@ -50,7 +51,7 @@ function fakeLaunchd(options: { readonly loaded?: boolean; readonly healthy?: bo
     },
     probe: (port) => {
       calls.push(`probe ${String(port)}`);
-      return Promise.resolve(loaded && (options.healthy ?? true));
+      return Promise.resolve(loaded && port === servedPort && (options.healthy ?? true));
     },
     userId: () => 501
   };
@@ -130,6 +131,16 @@ describe("dashboard LaunchAgent", () => {
     const fake = fakeLaunchd({ healthy: false });
     await expect(installDashboardLaunchAgent({ ...request, apply: true }, fake.adapters))
       .rejects.toThrow(/did not answer/u);
+  });
+
+  test("install refuses when another process already serves the port", async () => {
+    const { request, homeRoot } = await setup();
+    const fake = fakeLaunchd();
+    const occupied: LaunchAgentAdapters = { ...fake.adapters, probe: () => Promise.resolve(true) };
+    await expect(installDashboardLaunchAgent({ ...request, apply: true }, occupied))
+      .rejects.toMatchObject({ code: "dashboard_port_in_use" });
+    await expect(stat(dashboardLaunchAgentPath(homeRoot))).rejects.toThrow();
+    expect(fake.calls.some((call) => call.startsWith("bootstrap"))).toBe(false);
   });
 
   test("install refuses before the CLI is built", async () => {

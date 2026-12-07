@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 import { writeFileAtomically } from "../contracts/atomic-file.js";
 import { MemStoreCommandError } from "../contracts/envelope.js";
-import { defaultDashboardHost, defaultDashboardPort } from "./constants.js";
+import { dashboardWriteHeader, defaultDashboardHost, defaultDashboardPort } from "./constants.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -111,7 +111,7 @@ export function probeDashboard(port: number, timeoutMilliseconds: number): Promi
       host: defaultDashboardHost,
       port,
       path: "/api/health",
-      headers: { Host: `${defaultDashboardHost}:${String(port)}` },
+      headers: { Host: `${defaultDashboardHost}:${String(port)}`, [dashboardWriteHeader]: "1" },
       timeout: 1_000
     }, (response) => {
       response.resume();
@@ -207,11 +207,21 @@ export async function installDashboardLaunchAgent(
   const state = previous === undefined ? "installed" : previous === content ? "unchanged" : "updated";
   if (!request.apply) return { ...base, dryRun: true, state: "preview" };
 
+  const { domain, service: name } = service(adapters);
+  const loaded = await adapters.isLoaded(name);
+  const previousPort = previous === undefined ? undefined : /<string>--port<\/string><string>(\d+)<\/string>/u.exec(previous)?.[1];
+  // Something else answering on the port (say a foreground `dashboard serve`) would make the job
+  // crash-loop on EADDRINUSE while the health check still passed; refuse before changing anything.
+  const portHeldByThisJob = loaded && previousPort === String(request.port);
+  if (!portHeldByThisJob && await adapters.probe(request.port, 0)) {
+    throw new MemStoreCommandError(
+      "dashboard_port_in_use",
+      `Another process already serves ${base.url}. Stop it (for example a foreground memstore dashboard serve) or choose --port.`
+    );
+  }
   await mkdir(dirname(plistPath), { recursive: true });
   await mkdir(dirname(base.logPath), { recursive: true, mode: 0o700 });
   if (state !== "unchanged") await writeFileAtomically(plistPath, content, 0o644);
-  const { domain, service: name } = service(adapters);
-  const loaded = await adapters.isLoaded(name);
   if (loaded && state !== "unchanged") {
     // A loaded job keeps its old definition until it is booted out and bootstrapped again.
     await adapters.bootout(name);

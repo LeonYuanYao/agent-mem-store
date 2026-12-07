@@ -65,11 +65,15 @@ export class MemoryStore {
   private readonly files = new Map<string, CachedFile>();
   private pending: Promise<readonly MemoryRecord[]> | undefined;
   private snapshot: { readonly at: number; readonly records: readonly MemoryRecord[] } | undefined;
+  private generation = 0;
 
   public constructor(private readonly context: DashboardContext) {}
 
+  /** Forgets loaded records; a load already running when this is called is not reused. */
   public invalidate(): void {
     this.snapshot = undefined;
+    this.pending = undefined;
+    this.generation += 1;
   }
 
   /** All catalogued Memories, newest reference first. Results are reused for two seconds. */
@@ -77,12 +81,17 @@ export class MemoryStore {
     if (this.snapshot !== undefined && Date.now() - this.snapshot.at < 2_000) {
       return Promise.resolve(this.snapshot.records);
     }
-    this.pending ??= this.load().then((records) => {
-      this.snapshot = { at: Date.now(), records };
-      return records;
-    }).finally(() => {
-      this.pending = undefined;
-    });
+    if (this.pending === undefined) {
+      const generation = this.generation;
+      const loading: Promise<readonly MemoryRecord[]> = this.load().then((records) => {
+        // A write landed while loading: these records may predate it, so do not keep them.
+        if (generation === this.generation) this.snapshot = { at: Date.now(), records };
+        return records;
+      }).finally(() => {
+        if (this.pending === loading) this.pending = undefined;
+      });
+      this.pending = loading;
+    }
     return this.pending;
   }
 

@@ -105,19 +105,21 @@ async function readJsonBody(request: IncomingMessage): Promise<unknown> {
 
 /**
  * Rejects requests a web page on another origin could forge: an unexpected
- * Host (DNS rebinding) for every request, and for writes a missing custom
- * header, a non-JSON body or a foreign Origin.
+ * Host (DNS rebinding) for every request; for every API request a missing
+ * custom header (some reads have side effects or cost CPU, and a foreign page
+ * cannot add the header without a preflight we never grant); and for writes a
+ * non-JSON body or a foreign Origin.
  */
-function guard(request: IncomingMessage, hosts: ReadonlySet<string>): void {
+function guard(request: IncomingMessage, hosts: ReadonlySet<string>, isApi: boolean): void {
   const host = request.headers.host ?? "";
   if (!hosts.has(host)) {
     throw new HttpError(403, "forbidden_host", "The dashboard only answers requests addressed to this machine.");
   }
   const method = request.method ?? "GET";
-  if (method === "GET" || method === "HEAD") return;
-  if (request.headers[dashboardWriteHeader] !== "1") {
-    throw new HttpError(403, "missing_dashboard_header", "Write requests must come from the dashboard page.");
+  if (isApi && request.headers[dashboardWriteHeader] !== "1") {
+    throw new HttpError(403, "missing_dashboard_header", "API requests must come from the dashboard page.");
   }
+  if (method === "GET" || method === "HEAD") return;
   const contentType = request.headers["content-type"] ?? "";
   if (!contentType.toLowerCase().startsWith("application/json")) {
     throw new HttpError(415, "json_required", "Write requests must send application/json.");
@@ -139,7 +141,13 @@ function guard(request: IncomingMessage, hosts: ReadonlySet<string>): void {
 }
 
 async function serveStatic(response: ServerResponse, webRoot: string, path: string, method: string): Promise<void> {
-  const relative = path === "/" ? "index.html" : decodeURIComponent(path).replace(/^\/+/u, "");
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch {
+    throw new HttpError(404, "not_found", "No such page.");
+  }
+  const relative = path === "/" ? "index.html" : decoded.replace(/^\/+/u, "");
   const root = await realpath(webRoot);
   const candidate = resolve(root, relative);
   if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) {
@@ -187,7 +195,7 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
     const url = new URL(request.url ?? "/", "http://dashboard.invalid");
     const isApi = url.pathname.startsWith("/api/");
     try {
-      guard(request, hosts);
+      guard(request, hosts, isApi);
       if (!isApi) {
         if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method_not_allowed", "Pages are read-only.");
         await serveStatic(response, context.webRoot, url.pathname, method);

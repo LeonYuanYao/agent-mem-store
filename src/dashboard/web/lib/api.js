@@ -38,14 +38,14 @@ async function parse(response) {
 export async function get(path, params) {
   let response;
   try {
-    response = await fetch(buildUrl(path, params), { headers: { Accept: "application/json" } });
+    response = await fetch(buildUrl(path, params), { headers: { Accept: "application/json", "X-MemStore-Dashboard": "1" } });
   } catch {
     throw new ApiError(0, "offline", "连不上 Dashboard 服务。确认它在运行：memstore dashboard status");
   }
   return parse(response);
 }
 
-/** POST JSON to /api/...; carries the header the server requires for every write. */
+/** POST JSON to /api/...; like get(), carries the header the server requires on every API request. */
 export async function post(path, body) {
   let response;
   try {

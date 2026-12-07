@@ -66,7 +66,8 @@ function planView(app, query, result) {
   });
   const sync = () => {
     plan.update({ highlightCategory: state.category, highlightHuman: state.human });
-    app.navigate(app.href("/map", { view: "plan", cat: state.category, human: state.human ? "1" : "" }), { replace: true });
+    // Record the filter in the URL without a hashchange, which would re-render the page.
+    history.replaceState(null, "", app.href("/map", { view: "plan", cat: state.category, human: state.human ? "1" : "" }));
   };
   const toolbarHost = h("div", { class: "palace-toolbar" });
   const drawToolbar = () => mount(toolbarHost,
@@ -319,7 +320,8 @@ function starsView(app, query, result) {
   const highlight = { key: state.focus };
   const map = starMap(app, result, groups, highlight);
   const legendHost = h("div");
-  const sync = () => app.navigate(app.href("/map", { view: "stars", color: state.color === "category" ? "category" : "", focus: state.focus }), { replace: true });
+  // Record the focus in the URL without a hashchange, which would re-render the map and reset zoom.
+  const sync = () => history.replaceState(null, "", app.href("/map", { view: "stars", color: state.color === "category" ? "category" : "", focus: state.focus }));
   const drawLegend = () => mount(legendHost, starLegend(groups, state.focus, (key) => {
     state.focus = key;
     map.highlight(key);

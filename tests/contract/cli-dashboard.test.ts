@@ -62,7 +62,7 @@ test("memstore dashboard serve answers on the requested loopback port and stops 
       });
       child.once("exit", () => { reject(new Error("dashboard exited early")); });
     });
-    const response = await fetch(`http://127.0.0.1:${String(port)}/api/health`);
+    const response = await fetch(`http://127.0.0.1:${String(port)}/api/health`, { headers: { "X-MemStore-Dashboard": "1" } });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ ok: true, result: { ok: true } });
   } finally {

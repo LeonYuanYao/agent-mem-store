@@ -443,7 +443,10 @@ function openLifecycle(memory, app, action) {
 }
 
 function openRescope(memory, app) {
-  const projects = (app.meta.projects ?? []).filter((project) => project.id !== memory.scope.projectId);
+  const projects = [
+    ...(app.meta.projects ?? []),
+    ...(app.meta.otherProjects ?? []).map((project) => ({ ...project, activeCount: 0 }))
+  ].filter((project) => project.id !== memory.scope.projectId);
   const choice = { scope: memory.scope.kind === "global" ? "project" : "global", projectId: projects[0]?.id ?? "" };
   const reasonInput = h("input", { class: "input", type: "text", maxlength: "200", placeholder: "例如：其他项目也适用", "aria-label": "原因" });
   const form = h("div", { class: "stack" });
@@ -458,8 +461,11 @@ function openRescope(memory, app) {
     choice.scope === "project"
       ? h("label", { class: "field" }, h("span", { class: "field__label" }, "项目"),
         projects.length
-          ? select(projects.map((project) => ({ value: project.id, label: `${project.name}（${num(project.activeCount)} 条）` })), choice.projectId, (value) => { choice.projectId = value; })
-          : h("span", { class: "muted small" }, "没有其他有记忆的项目。"))
+          ? select(projects.map((project) => ({
+            value: project.id,
+            label: project.activeCount ? `${project.name}（${num(project.activeCount)} 条）` : `${project.name}（还没有记忆）`
+          })), choice.projectId, (value) => { choice.projectId = value; })
+          : h("span", { class: "muted small" }, "没有其他已登记的项目。"))
       : null,
     h("label", { class: "field" }, h("span", { class: "field__label" }, "原因（可选）"), reasonInput),
     errorHost);
