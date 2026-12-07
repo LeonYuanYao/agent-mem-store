@@ -40,6 +40,14 @@ work establishes healthy authentication. It then shows recovery waiting until
 the ordinary Worker completes the operation. Exhausting the two recovery attempts
 still requires explicit handling; a healthy model alone cannot clear that warning.
 
+Doctor's `runtime_config` check reads `<runtime>/config.toml` and validates
+`[dreaming]`, `[jev]` and `[adapters]` with the schemas their readers use; `[adapters]`
+is checked strictly, so an unknown key is reported although its reader ignores it. An
+invalid section is a warning naming each offending key path and the validation message,
+never the value; valid or absent sections are ok. A file that does not parse is a
+warning with only the line and column. The check reads files only and runs in quick
+doctor too.
+
 Deep doctor checks managed installations from the host side: `managed_worker`
 probes the foreground socket, and `codex_hooks` warns when Codex has disabled an
 owned Hook or the Hook is missing from `hooks.json` (ADR-0169).

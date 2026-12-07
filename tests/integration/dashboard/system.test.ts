@@ -154,6 +154,12 @@ describe("system API", () => {
       expect(["ok", "info", "warning", "error"]).toContain(check.state);
       expect(typeof check.detail).toBe("string");
     }
+    // The fixture's unknown [jev] and [adapters] keys are named; their values never leave the server.
+    const runtimeConfig = quickResult.checks.find((check) => check.name === "runtime_config");
+    expect(runtimeConfig?.state).toBe("warning");
+    expect(runtimeConfig?.detail).toContain("[jev].api_key: unknown key");
+    expect(runtimeConfig?.detail).toContain("[adapters].token: unknown key");
+    for (const secret of secrets) expect(JSON.stringify(quick.body), secret).not.toContain(secret);
 
     const deep = (await callDashboard(server, "/api/system/doctor?deep=1")).body.result as { deep: boolean; checks: { name: string; state: string }[] };
     expect(deep.deep).toBe(true);

@@ -27,6 +27,13 @@ configuration keeps the default (ADR-0170). `[adapters].excluded_roots` lists
 directories whose Sessions (Codex and Claude Code) skip the same gate until a `ms：`
 prompt opts them in; missing or invalid configuration excludes nothing (ADR-0173).
 
+`[dreaming]` and `[jev]` are strict: an unknown key or invalid value makes the whole
+section fall back to its defaults (dreaming off, Jev `configuration_unavailable`).
+`adapterSettingsSchema` in hook-display.ts lists the `[adapters]` keys; the runtime
+reads it loosely, so unknown keys are ignored. `memstore doctor` validates all three
+sections strictly and names the offending keys (`runtime_config`,
+[operations/maintenance.ts](../../src/operations/maintenance.ts)).
+
 - [operations/initialize.ts](../../src/operations/initialize.ts)
 - [integration/setup.ts](../../src/integration/setup.ts)
 - [cli/codex-hook.ts](../../src/cli/codex-hook.ts)

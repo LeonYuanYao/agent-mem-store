@@ -2,10 +2,15 @@ import { access, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createConnection } from "node:net";
 import { DatabaseSync } from "node:sqlite";
+import { parse as parseToml, TomlError } from "smol-toml";
 import { parse } from "yaml";
 import { z } from "zod";
 
 import { loadConfiguration } from "../configuration/index.js";
+import { adapterSettingsSchema } from "../configuration/hook-display.js";
+import { jevConfigurationSchema } from "../configuration/jev.js";
+import { classifyLocalSensitivity } from "../contracts/sensitivity.js";
+import { dreamingConfigurationSchema } from "../dreaming/config.js";
 import { readManagedCodexHookStates, type CodexHookStateIssue } from "../integration/codex-hook-state.js";
 import { MemStoreCommandError } from "../contracts/envelope.js";
 import { inspectCaptureInbox } from "../capture/inbox.js";
@@ -32,6 +37,7 @@ const recoveryConditions: Readonly<Record<string, string>> = {
   candidate_pipeline: "No unevaluated waiting Candidate is older than 15 minutes; already evaluated waiting Candidates do not block health.",
   luna_operations: "Actionable blocked operations complete, retry successfully, or receive an explicit resolution; connectivity pauses remain separately visible.",
   governance: "Resolve the reported failure, explicitly retry the blocked run, and complete a successful page review. Capture and recall remain independently available.",
+  runtime_config: "[dreaming], [jev] and [adapters] in <runtime>/config.toml contain only known keys, each with a value of the expected type and range.",
   vault_catalog: "Every current catalog entry resolves to a valid Canonical Memory with the expected identity and revision."
 };
 
@@ -141,6 +147,57 @@ async function inspectCodexHooks(runtimeRoot: string): Promise<DoctorCheck | nul
   };
 }
 
+/**
+ * Optional machine-local sections whose invalid content silently falls back to defaults at read time:
+ * a strict section is used whole or not at all, and an unknown `[adapters]` key is ignored.
+ */
+const runtimeSections: readonly { readonly name: string; readonly schema: z.ZodType; readonly effect: string }[] = [
+  { name: "dreaming", schema: dreamingConfigurationSchema, effect: "the whole section falls back to its defaults, so dreaming is off" },
+  { name: "jev", schema: jevConfigurationSchema, effect: "the whole section is unusable, so Jev filtering is skipped (configuration_unavailable)" },
+  { name: "adapters", schema: adapterSettingsSchema.strict(), effect: "unknown keys are ignored and invalid values fall back to their defaults" }
+];
+
+/** A key as written in config.toml, unless it does not look like an ordinary key name. */
+function shownKey(key: string): string {
+  return /^[A-Za-z0-9_-]{1,64}$/u.test(key) && classifyLocalSensitivity(key).state === "normal" ? key : "<hidden key>";
+}
+
+/** Each problem as `[section].key.path: message`; values are never quoted. */
+function describeSectionIssue(section: string, issue: z.ZodError["issues"][number]): string[] {
+  const at = (path: readonly PropertyKey[]): string => `[${section}]${path.map((part) =>
+    typeof part === "number" ? `[${String(part)}]` : `.${shownKey(String(part))}`).join("")}`;
+  if (issue.code === "unrecognized_keys") return issue.keys.map((key) => `${at([...issue.path, key])}: unknown key`);
+  return [`${at(issue.path)}: ${issue.message}`];
+}
+
+async function inspectRuntimeConfig(runtimeRoot: string): Promise<DoctorCheck> {
+  let document: Record<string, unknown>;
+  try {
+    document = z.record(z.string(), z.unknown()).parse(parseToml(await readFile(join(runtimeRoot, "config.toml"), "utf8")));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { name: "runtime_config", state: "ok", detail: "No config.toml; [dreaming], [jev] and [adapters] use their defaults." };
+    }
+    // The parser's message can quote the file, so only the position is reported.
+    const position = error instanceof TomlError ? ` (line ${String(error.line)}, column ${String(error.column)})` : "";
+    return { name: "runtime_config", state: "warning",
+      detail: `config.toml cannot be read or parsed${position}; [dreaming], [jev] and [adapters] fall back to their defaults.` };
+  }
+  const problems: string[] = [];
+  const present: string[] = [];
+  for (const { name, schema, effect } of runtimeSections) {
+    if (!Object.hasOwn(document, name)) continue;
+    present.push(`[${name}]`);
+    const parsed = schema.safeParse(document[name]);
+    if (!parsed.success) {
+      problems.push(`[${name}] is invalid (${parsed.error.issues.flatMap((issue) => describeSectionIssue(name, issue)).join("; ")}); ${effect}.`);
+    }
+  }
+  if (problems.length > 0) return { name: "runtime_config", state: "warning", detail: problems.join(" ") };
+  return { name: "runtime_config", state: "ok",
+    detail: present.length === 0 ? "[dreaming], [jev] and [adapters] are absent and use their defaults." : `${present.join(", ")} valid; absent sections use their defaults.` };
+}
+
 async function inspectCatalogFiles(database: DatabaseSync, vaultRoot: string): Promise<DoctorCheck> {
   const rows = database.prepare(
     "SELECT memory_id, current_revision_id, canonical_path FROM memory_catalog ORDER BY memory_id"
@@ -202,6 +259,15 @@ export async function inspectDoctor(request: {
       name: "configuration",
       state: "error",
       detail: error instanceof Error ? error.message : "Configuration inspection failed."
+    });
+  }
+  try {
+    checks.push(await inspectRuntimeConfig(runtimeRoot));
+  } catch (error) {
+    checks.push({
+      name: "runtime_config",
+      state: "warning",
+      detail: error instanceof Error ? `Runtime configuration inspection failed: ${error.message}` : "Runtime configuration inspection failed."
     });
   }
 

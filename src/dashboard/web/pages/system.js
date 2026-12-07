@@ -8,6 +8,7 @@ import { shortPath } from "./projects.js";
 
 const CHECK_LABELS = {
   configuration: "配置",
+  runtime_config: "Dreaming / Jev / adapters 设置",
   managed_worker: "托管 Worker",
   codex_hooks: "Codex Hook",
   foreground_retrieval: "前台检索",

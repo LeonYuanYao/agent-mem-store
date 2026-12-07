@@ -7,7 +7,8 @@ import { z } from "zod";
 export const hookDisplaySchema = z.enum(["off", "summary", "items", "full"]);
 export type HookDisplay = z.infer<typeof hookDisplaySchema>;
 
-export const adapterDisplaySchema = z.object({
+/** The `[adapters]` keys MemStore reads; `memstore doctor` reports any other key as unknown. */
+export const adapterSettingsSchema = z.object({
   hook_display: hookDisplaySchema.default("summary"),
   session_start_injection: z.boolean().default(false),
   subagents_enabled: z.boolean().default(false),
@@ -21,7 +22,9 @@ export const adapterDisplaySchema = z.object({
   claude_hook_display: hookDisplaySchema.default("summary"),
   // Antigravity shows the injection inline on every prompt as well.
   antigravity_hook_display: hookDisplaySchema.default("summary")
-}).loose().default({ hook_display: "summary", session_start_injection: false, subagents_enabled: false,
+});
+
+export const adapterDisplaySchema = adapterSettingsSchema.loose().default({ hook_display: "summary", session_start_injection: false, subagents_enabled: false,
   exec_sessions_enabled: true, excluded_roots: [], human_authored_only_injection: false, dreaming_injection: false,
   claude_hook_display: "summary", antigravity_hook_display: "summary" });
 

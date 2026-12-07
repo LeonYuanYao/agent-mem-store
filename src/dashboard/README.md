@@ -32,6 +32,9 @@ browser ──HTTP──► server.ts guard ──► api/<area>.ts ──reads�
 
 The dashboard reuses `operations/recall.ts` for search, `operations/status.ts` and
 `operations/maintenance.ts` for health, and the vault parser for canonical files.
+The system page lists every doctor check it receives; `CHECK_LABELS` in
+[web/pages/system.js](web/pages/system.js) gives a check its Chinese label, and a
+check without one shows its name, so add a label with each new check.
 
 ## API conventions
 
