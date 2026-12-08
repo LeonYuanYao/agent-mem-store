@@ -1,9 +1,8 @@
 import { z } from "zod";
 
-import { memoryCategoryPrecedence } from "../../memories/categories.js";
 import type { DashboardContext } from "../context.js";
 import type { Route } from "../http.js";
-import { allSummaries, localDay, recentDays, sinceDays, type MemorySummary } from "./shared.js";
+import { allSummaries, listedCategories, localDay, recentDays, sinceDays, type MemorySummary } from "./shared.js";
 
 const growthWeeks = 26;
 const injectionDays = 30;
@@ -235,7 +234,8 @@ async function computeOverview(context: DashboardContext): Promise<OverviewResul
       reviewDue: active.filter((memory) => memory.validity === "review_due").length,
       projects: projectIds.size
     },
-    categories: memoryCategoryPrecedence.map((category) => ({ category, active: categoryCounts.get(category) ?? 0 })),
+    categories: listedCategories((category) => categoryCounts.has(category))
+      .map((category) => ({ category, active: categoryCounts.get(category) ?? 0 })),
     growth: growthSeries(summaries, now),
     injections,
     recent: [...active].sort(byNewest).slice(0, listSize),

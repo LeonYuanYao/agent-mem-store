@@ -2,7 +2,7 @@
 
 import { h } from "../lib/dom.js";
 import { proportion } from "../lib/charts.js";
-import { CATEGORY_LABELS, DREAM_STAGE_LABELS, categoryColor, date, label, num, pct } from "../lib/format.js";
+import { CATEGORY_LABELS, DREAM_STAGE_LABELS, categoryColor, categoryRank, date, label, num, pct } from "../lib/format.js";
 import { chip, empty, figures, load, panel } from "../lib/ui.js";
 
 /** `/Users/<name>/…` as `~/…`; the dashboard only runs on macOS. */
@@ -23,11 +23,10 @@ export function stageChip(stage) {
   return chip(`进行中 · ${text}`, "info");
 }
 
-/** Category parts in the fixed category order so a category keeps its color everywhere. */
-export function categoryParts(categories, order) {
-  const known = order.filter((category) => categories[category]);
-  const rest = Object.keys(categories).filter((category) => !known.includes(category));
-  return [...known, ...rest].map((category) => ({
+/** Category parts in the fixed display order (the five, then legacy, then unreadable) so a category keeps its place and color everywhere. */
+export function categoryParts(categories) {
+  const present = Object.keys(categories).filter((category) => categories[category]);
+  return present.sort((left, right) => categoryRank(left) - categoryRank(right)).map((category) => ({
     label: category === "unknown" ? "无法读取" : label(CATEGORY_LABELS, category),
     value: categories[category],
     color: categoryColor(category)
@@ -59,7 +58,7 @@ function projectRow(project, app) {
   h("td", { class: "num" }, project.counts.active ? num(project.counts.active) : h("span", { class: "muted" }, "0"),
     project.counts.archived ? h("span", { class: "care-sub" }, `归档 ${num(project.counts.archived)}`) : null),
   h("td", { class: "care-mix" }, project.counts.active
-    ? proportion(categoryParts(project.categories, app.meta.categories ?? []))
+    ? proportion(categoryParts(project.categories))
     : h("span", { class: "muted small" }, "没有在用的记忆")),
   h("td", { class: "num" }, project.counts.human ? num(project.counts.human) : h("span", { class: "muted" }, "0")),
   h("td", null, rateCell(project.injections30d)),

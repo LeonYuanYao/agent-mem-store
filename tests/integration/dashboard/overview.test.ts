@@ -52,10 +52,10 @@ describe("dashboard overview", () => {
     });
   });
 
-  test("categories cover every category in precedence order with active counts", () => {
+  test("categories list the five knowledge categories, then legacy ones that active memories still carry", () => {
     expect(overview.categories.map((item) => item.category)).toEqual([
-      "safety_data_integrity", "applicability_limitation", "preference_constraint", "architecture_contract",
-      "failure_recovery_hazard", "workflow_environment_toolchain", "durable_reference"
+      "preference_constraint", "architecture_contract", "workflow_environment_toolchain", "failure_recovery_hazard",
+      "durable_reference", "safety_data_integrity", "applicability_limitation"
     ]);
     for (const item of overview.categories) {
       expect(item.active).toBe(active.filter((memory) => memory.category === item.category).length);

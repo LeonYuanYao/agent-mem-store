@@ -1,5 +1,25 @@
+import { knowledgeCategorySchema, memoryCategorySchema } from "../../memories/categories.js";
 import type { InjectionStat, MemoryRecord, ProjectRecord } from "../store.js";
 import type { DashboardContext } from "../context.js";
+
+/** The five knowledge categories (ADR-0197) in the order the dashboard lists them. */
+export const knowledgeCategories: readonly string[] = knowledgeCategorySchema.options;
+
+/** Categories older Memory may still carry; no longer assigned, so listed only where such Memory exists. */
+export const legacyCategories: readonly string[] = memoryCategorySchema.options.filter((category) => !knowledgeCategories.includes(category));
+
+const categoryDisplayOrder: readonly string[] = [...knowledgeCategories, ...legacyCategories];
+
+/** Sort position of a category: the five, then the legacy ones, then anything else (tombstone, unknown). */
+export function categoryRank(category: string): number {
+  const index = categoryDisplayOrder.indexOf(category);
+  return index === -1 ? categoryDisplayOrder.length : index;
+}
+
+/** The categories a list shows: always the five, then each legacy category that `present` reports. */
+export function listedCategories(present: (category: string) => boolean): readonly string[] {
+  return [...knowledgeCategories, ...legacyCategories.filter(present)];
+}
 
 /** The list-row shape every endpoint uses when it returns Memories. */
 export interface MemorySummary {

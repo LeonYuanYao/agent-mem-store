@@ -4,6 +4,7 @@ import type { DashboardContext } from "../context.js";
 import { HttpError, queryString, type Route } from "../http.js";
 import type { MemoryRecord, ProjectRecord } from "../store.js";
 import {
+  categoryRank,
   localDay,
   memorySummary,
   recentDays,
@@ -246,7 +247,7 @@ export const routes: readonly Route[] = [
         .slice(0, 8));
       const topCategories = Object.entries(summary.categories)
         .map(([category, count]) => ({ category, count }))
-        .sort((left, right) => right.count - left.count || left.category.localeCompare(right.category));
+        .sort((left, right) => right.count - left.count || categoryRank(left.category) - categoryRank(right.category));
       return { ...summary, topCategories, ...detail, topMemories, newestMemories };
     }
   }

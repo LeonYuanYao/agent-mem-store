@@ -6,7 +6,7 @@
 import { h, s, mount } from "./dom.js";
 import { href } from "./router.js";
 import { hideTooltip, showTooltip } from "./ui.js";
-import { AUTHORITY_LABELS, CATEGORY_LABELS, categoryColor, clip, label, num } from "./format.js";
+import { AUTHORITY_LABELS, CATEGORY_LABELS, categoryColor, categoryRank, clip, label, num } from "./format.js";
 
 const MODES = {
   full: {
@@ -578,7 +578,8 @@ function drawPlan(plan, mode, options, reveal) {
       let x = floor.x + mode.pad;
       const y = floor.y + mode.labelHeight;
       const barWidth = Math.max(0, floor.w - 2 * mode.pad);
-      for (const [category, count] of Object.entries(room.categories ?? {})) {
+      const shares = Object.entries(room.categories ?? {}).sort(([left], [right]) => categoryRank(left) - categoryRank(right));
+      for (const [category, count] of shares) {
         const width = (count / Math.max(1, room.total)) * barWidth;
         svg.appendChild(s("rect", { class: "floorplan__share", x, y, width, height: Math.min(10, floor.h - mode.labelHeight - mode.pad), fill: categoryColor(category) }));
         x += width;
@@ -687,7 +688,7 @@ export function floorplan(rooms, options = {}) {
   return host;
 }
 
-/** Category legend entries present in the rooms, in category precedence order. */
+/** Category legend entries present in the rooms, in display order (the five knowledge categories, then legacy ones). */
 export function floorplanCategories(rooms) {
   const counts = new Map();
   for (const room of rooms) {

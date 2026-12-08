@@ -1,5 +1,5 @@
-import { memoryCategoryPrecedence } from "../../memories/categories.js";
 import type { Route } from "../http.js";
+import { listedCategories } from "./shared.js";
 
 /** Liveness and the vocabularies the browser needs before any page renders. */
 export const coreRoutes: readonly Route[] = [
@@ -23,7 +23,9 @@ export const coreRoutes: readonly Route[] = [
     handler: async (_request, context) => {
       const [projects, records] = await Promise.all([context.store.projects(), context.store.all()]);
       const counts = new Map<string, number>();
+      const usedCategories = new Set<string>();
       for (const record of records) {
+        if (record.lifecycle !== "tombstone" && record.memory !== undefined) usedCategories.add(record.memory.primaryCategory);
         if (record.scope.projectId !== null && record.lifecycle === "active") {
           counts.set(record.scope.projectId, (counts.get(record.scope.projectId) ?? 0) + 1);
         }
@@ -31,7 +33,8 @@ export const coreRoutes: readonly Route[] = [
       return {
         vaultRoot: context.vaultRoot,
         vaultName: context.vaultRoot.split("/").filter(Boolean).at(-1) ?? "",
-        categories: memoryCategoryPrecedence,
+        /** The five knowledge categories, then any legacy category some Memory (archived included) still carries. */
+        categories: listedCategories((category) => usedCategories.has(category)),
         /** Projects that hold at least one active Memory, most memories first, for pickers. */
         projects: [...projects.values()]
           .filter((project) => (counts.get(project.id) ?? 0) > 0)
