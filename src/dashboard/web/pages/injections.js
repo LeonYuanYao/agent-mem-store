@@ -375,7 +375,19 @@ function reasonList(items, color) {
     item.note ? h("span", { class: "muted small" }, item.note) : null)));
 }
 
-/** How a read receipt reads in a list: which Memory, and what was read. Its query holds the operation. */
+/** A read's list row: the Memory's reference and its body; a read of its provenance or relations says so. */
+function readLine(item) {
+  const memory = item.readMemory;
+  const part = item.query === "show" ? null : READ_OPERATION_LABELS[item.query];
+  return [
+    h("span", { class: "ref" }, memory?.label ?? "M:?"),
+    " ",
+    memory?.text ?? h("span", { class: "muted" }, memory?.private ? "私密记忆" : "这条记忆已不在记忆目录里"),
+    part ? h("span", { class: "muted small" }, ` · 读取${part}`) : null
+  ];
+}
+
+/** How a read receipt is summarised on its own page: which Memory, and what was read. Its query holds the operation. */
 export function readSummary(operation, memoryLabel) {
   const part = READ_OPERATION_LABELS[operation];
   const target = memoryLabel ?? "一条记忆";
@@ -486,7 +498,7 @@ function receiptsTable(result, app, onPage, filters) {
       item.callerKind === "session_start"
         ? h("a", { class: "act-query__text muted", href: target }, "会话开场，按项目注入")
         : item.callerKind === "read"
-          ? h("a", { class: "act-query__text muted", href: target }, readSummary(item.query, item.readMemory?.label))
+          ? h("a", { class: "act-query__text", href: target }, readLine(item))
           : h("a", { class: "act-query__text", href: target }, item.query || "（空）"),
       item.selected === 0 && item.emptyReason
         ? h("span", { class: "act-query__why" }, `没注入：${EMPTY_REASON_LABELS[item.emptyReason] ?? item.emptyReason}`)

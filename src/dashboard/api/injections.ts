@@ -373,9 +373,7 @@ async function listReceipts(request: Parameters<Route["handler"]>[0], context: D
         callerKind: text(row.caller_kind),
         query: query.text,
         queryTruncated: query.truncated,
-        readMemory: readMemoryId === null
-          ? null
-          : { id: readMemoryId, label: records?.get(readMemoryId)?.label ?? readMemoryId },
+        readMemory: readMemoryId === null ? null : readMemorySummary(readMemoryId, records?.get(readMemoryId)),
         projectId,
         projectName: projectId === null ? null : projectName(projects, projectId),
         selected: count(row.selected),
@@ -386,6 +384,26 @@ async function listReceipts(request: Parameters<Route["handler"]>[0], context: D
         tokens: count(row.rendered_token_count)
       };
     })
+  };
+}
+
+/**
+ * The Memory a read receipt names, for its list row: the label and the body on one line, clipped.
+ * A private Memory's text stays out of the list, as it is blurred everywhere else.
+ */
+function readMemorySummary(memoryId: string, record: MemoryRecord | undefined): {
+  readonly id: string;
+  readonly label: string;
+  readonly text: string | null;
+  readonly private: boolean;
+} {
+  const isPrivate = record?.sensitivity === "private";
+  const body = record?.memory?.body.replace(/\s+/gu, " ").trim();
+  return {
+    id: memoryId,
+    label: record?.label ?? memoryId,
+    text: body === undefined || body === "" || isPrivate ? null : clip(body, queryClip).text,
+    private: isPrivate
   };
 }
 

@@ -46,7 +46,7 @@ check without one shows its name, so add a label with each new check.
 - Writes call the owning operation. They take `{ apply: boolean }`: `false` returns the operation's
   preview, `true` applies. After any POST the server clears caches (`context.invalidate()`).
 - Memories in lists use `MemorySummary` from [api/shared.ts](api/shared.ts).
-- Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`.
+- Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`. The receipt list shows a read as the Memory's reference and its body on one line (`readMemory`), never a private Memory's text.
 
 ## State and side effects
 

@@ -37,6 +37,17 @@ beforeAll(async () => {
          rendered_token_count, score, reasons_json, outcome, omission_reason)
        VALUES (?, ?, 'msrev_fixture-read', 0, 'weak', 'full', 89, 0, '["show_read"]', 'selected', NULL)`
     ).run(readReceiptId, fixture.memoryIds[0] ?? "");
+    // A read of a private Memory (M:7), whose text must stay out of the list.
+    database.prepare(
+      `INSERT INTO retrieval_receipts(receipt_id, caller_kind, caller_identity, query_identity, normalized_query, scope_binding,
+         project_id, rendered_token_count, budget_tier, semantic_stage, latency_ms, created_at)
+       VALUES ('msreceipt_fixture-read-private', 'explicit', 'cli:/tmp/fixture', 'read-private', 'provenance', 'identity', NULL, 40, 'explicit_page', 'not_applicable', 0, ?)`
+    ).run(new Date(Date.parse(fixtureNow) - 7_200_000).toISOString());
+    database.prepare(
+      `INSERT INTO retrieval_receipt_items(receipt_id, memory_id, revision_id, rank_ordinal, relevance_band, representation_kind,
+         rendered_token_count, score, reasons_json, outcome, omission_reason)
+       VALUES ('msreceipt_fixture-read-private', ?, 'msrev_fixture-read', 0, 'weak', 'full', 40, 0, '["provenance_read"]', 'selected', NULL)`
+    ).run(fixture.memoryIds[6] ?? "");
   } finally {
     database.close();
   }
@@ -50,11 +61,16 @@ afterAll(async () => {
 
 describe("read receipts", () => {
   test("list them as reads naming the Memory, apart from explicit searches", async () => {
-    const reads = await get<{ total: number; items: { receiptId: string; callerKind: string; query: string; readMemory: { label: string } | null }[] }>(
-      "/api/injections?kind=read"
-    );
-    expect(reads.total).toBe(1);
-    expect(reads.items[0]).toMatchObject({ receiptId: readReceiptId, callerKind: "read", query: "show", readMemory: { label: "M:1" } });
+    const reads = await get<{
+      total: number;
+      items: { receiptId: string; callerKind: string; query: string; readMemory: { label: string; text: string | null; private: boolean } | null }[];
+    }>("/api/injections?kind=read");
+    expect(reads.total).toBe(2);
+    expect(reads.items[0]).toMatchObject({ receiptId: readReceiptId, callerKind: "read", query: "show", readMemory: { label: "M:1", private: false } });
+    // The row shows the Memory's body on one line; a private Memory's text stays out.
+    expect(reads.items[0]?.readMemory?.text).toContain("中文");
+    expect(reads.items[0]?.readMemory?.text).not.toMatch(/\n/u);
+    expect(reads.items[1]).toMatchObject({ query: "provenance", readMemory: { label: "M:7", text: null, private: true } });
 
     const searches = await get<{ items: { receiptId: string; callerKind: string; readMemory: unknown }[] }>("/api/injections?kind=explicit");
     expect(searches.items.map((item) => item.receiptId)).not.toContain(readReceiptId);
@@ -70,7 +86,7 @@ describe("read receipts", () => {
 
     const stats = await get<{ totals: { explicit: number; reads: number; selectedItems: number } }>("/api/injections/stats?days=7");
     // The fixture's one explicit search in the window stays a search; the read is counted on its own.
-    expect(stats.totals).toMatchObject({ explicit: 1, reads: 1, selectedItems: 6 });
+    expect(stats.totals).toMatchObject({ explicit: 1, reads: 2, selectedItems: 6 });
   });
 
   test("label a read in the Memory's own history", async () => {
