@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "vitest";
 
 import { initializeMemStore } from "../../../src/operations/initialize.js";
 import { inspectDoctor } from "../../../src/operations/maintenance.js";
+import { loadConfiguration } from "../../../src/configuration/index.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -50,6 +51,19 @@ threshold = 1.5
   expect(check?.detail).toMatch(/\[jev\] is invalid \(\[jev\]\.threshold: Too big[^)]*\); [^.]*Jev filtering is skipped/u);
   expect(check?.detail).toContain("[adapters] is invalid ([adapters].subagent_enabled: unknown key); unknown keys are ignored");
   expect((await inspect()).state).toBe("degraded");
+});
+
+test("an out-of-range SessionStart item limit is reported and does not break the machine configuration", async () => {
+  const { configPath, runtimeConfig } = await installation();
+  const source = await readFile(configPath, "utf8");
+  await writeFile(configPath, source.replace(/^subagents_enabled = false$/mu, "subagents_enabled = false\nsession_start_item_limit = 20"));
+  const check = await runtimeConfig();
+  expect(check?.detail).toContain("[adapters].session_start_item_limit: Too big");
+  expect(check?.detail).toContain("an invalid session_start_item_limit turns SessionStart injection off");
+  const runtimeRoot = join(configPath, "..");
+  const configuration = await loadConfiguration({ runtimeRoot, vaultRoot: join(runtimeRoot, "..", "vault") });
+  expect(configuration).toHaveProperty("machine");
+  expect(configuration).not.toHaveProperty("recovery");
 });
 
 test("config.toml that is not TOML is a warning that reports only the position", async () => {

@@ -210,6 +210,36 @@ test.each(["database", "snapshot"])("dreaming injection admits dreaming Memory b
   expect((await prompt("human-prompt")).items.map((item) => item.memoryId)).toEqual([human.memoryId]);
 });
 
+test.each(["database", "snapshot"])("SessionStart stops at the configured item limit and an invalid limit turns it off (%s)", async (mode) => {
+  const location = await createRoot();
+  const memories = [1, 2, 3, 4, 5].map((n) => makeCanonicalMemory({
+    memoryId: `msmem_123e4567-e89b-42d3-a456-42661417450${String(n)}`,
+    revisionId: `msrev_123e4567-e89b-42d3-a456-42661417451${String(n)}`,
+    scope: { kind: "project", projectId },
+    body: `Project background fact number ${String(n)}.`,
+    compact: `Project background fact ${String(n)}.`
+  }));
+  await writeAll(location, memories);
+  const snapshot = mode === "snapshot" ? await loadRetrievalSnapshot(location) : undefined;
+  const configure = (limit: string) => writeFile(join(location.runtimeRoot, "config.toml"),
+    `schema_version = 1\n[adapters]\nsession_start_injection = true\n${limit}`);
+  const start = (sessionId: string) => prepareSessionStartShadowPack({ ...location, projectId, sessionId,
+    requestedAt: "2026-08-07T12:01:00.000Z", ...(snapshot === undefined ? {} : { snapshot }) });
+
+  await configure("");
+  expect((await start("default-limit")).items).toHaveLength(5);
+  await configure("session_start_item_limit = 3\n");
+  const limited = await start("three-items");
+  expect(limited.items).toHaveLength(3);
+  expect(limited.emptyReason).toBeUndefined();
+  for (const [index, invalid] of ["0", "13", "2.5", "\"3\""].entries()) {
+    await configure(`session_start_item_limit = ${invalid}\n`);
+    const pack = await start(`invalid-limit-${String(index)}`);
+    expect(pack.items).toEqual([]);
+    expect(pack.emptyReason).toBe("session_start_disabled");
+  }
+});
+
 test("SessionStart prepares a bounded authority-labelled Core Memory Pack without injecting it", async () => {
   const roots = await createRoot();
   const always = makeCanonicalMemory({

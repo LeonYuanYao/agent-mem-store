@@ -7,10 +7,15 @@ import { z } from "zod";
 export const hookDisplaySchema = z.enum(["off", "summary", "items", "full"]);
 export type HookDisplay = z.infer<typeof hookDisplaySchema>;
 
+/** The SessionStart pack's item ceiling (SPEC: Core Memory Pack item limit); a machine may lower it. */
+export const SESSION_START_MAX_ITEMS = 12;
+const sessionStartItemLimitSchema = z.number().int().min(1).max(SESSION_START_MAX_ITEMS).default(SESSION_START_MAX_ITEMS);
+
 /** The `[adapters]` keys MemStore reads; `memstore doctor` reports any other key as unknown. */
 export const adapterSettingsSchema = z.object({
   hook_display: hookDisplaySchema.default("summary"),
   session_start_injection: z.boolean().default(false),
+  session_start_item_limit: sessionStartItemLimitSchema,
   subagents_enabled: z.boolean().default(false),
   // Standalone `codex exec` runs are primary Sessions; a machine can opt them out (ADR-0170).
   exec_sessions_enabled: z.boolean().default(true),
@@ -24,8 +29,11 @@ export const adapterSettingsSchema = z.object({
   antigravity_hook_display: hookDisplaySchema.default("summary")
 });
 
-export const adapterDisplaySchema = adapterSettingsSchema.loose().default({ hook_display: "summary", session_start_injection: false, subagents_enabled: false,
-  exec_sessions_enabled: true, excluded_roots: [], human_authored_only_injection: false, dreaming_injection: false,
+// An out-of-range item limit turns SessionStart injection off (readSessionStartSettings) without failing other readers.
+export const adapterDisplaySchema = adapterSettingsSchema.extend({
+  session_start_item_limit: sessionStartItemLimitSchema.catch(SESSION_START_MAX_ITEMS)
+}).loose().default({ hook_display: "summary", session_start_injection: false,
+  session_start_item_limit: SESSION_START_MAX_ITEMS, subagents_enabled: false, exec_sessions_enabled: true, excluded_roots: [], human_authored_only_injection: false, dreaming_injection: false,
   claude_hook_display: "summary", antigravity_hook_display: "summary" });
 
 export async function readHumanAuthoredOnlyInjection(runtimeRoot: string): Promise<boolean> {
@@ -113,16 +121,32 @@ export async function readExcludedRoots(runtimeRoot: string): Promise<string[]> 
   }
 }
 
-export async function readSessionStartInjection(runtimeRoot: string): Promise<boolean> {
+export interface SessionStartSettings {
+  readonly enabled: boolean;
+  readonly itemLimit: number;
+}
+
+/**
+ * Whether SessionStart injects background, and at most how many items. Missing,
+ * invalid or unreadable settings, including an out-of-range item limit, disable it.
+ */
+export async function readSessionStartSettings(runtimeRoot: string): Promise<SessionStartSettings> {
   try {
     const config = z.object({
       schema_version: z.literal(1),
-      adapters: z.object({ session_start_injection: z.boolean().default(false) }).default({ session_start_injection: false })
+      adapters: z.object({
+        session_start_injection: z.boolean().default(false),
+        session_start_item_limit: sessionStartItemLimitSchema
+      }).default({ session_start_injection: false, session_start_item_limit: SESSION_START_MAX_ITEMS })
     }).parse(parse(await readFile(join(runtimeRoot, "config.toml"), "utf8")));
-    return config.adapters.session_start_injection;
+    return { enabled: config.adapters.session_start_injection, itemLimit: config.adapters.session_start_item_limit };
   } catch {
-    return false;
+    return { enabled: false, itemLimit: SESSION_START_MAX_ITEMS };
   }
+}
+
+export async function readSessionStartInjection(runtimeRoot: string): Promise<boolean> {
+  return (await readSessionStartSettings(runtimeRoot)).enabled;
 }
 
 export async function readHookDisplay(runtimeRoot: string): Promise<HookDisplay> {

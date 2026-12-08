@@ -114,6 +114,12 @@ leaving output headroom within a 1,700 ms asynchronous Hook budget. See [ADR-014
 
 ## Invariants and change risks
 
+SessionStart (off unless `[adapters].session_start_injection` is true) has no
+prompt to rank against: it takes `startup: always` Memory first, then walks
+priority tiers, rotating through categories. It stops at the machine's
+`[adapters].session_start_item_limit` (1–12, default 12), the 1,200-token budget
+or four identity items, whichever comes first. Both settings are read on each request.
+
 Machine-local `[adapters].human_authored_only_injection = true` excludes
 Agent-derived memories before automatic candidate ranking and Jev. Both
 SessionStart bucket paging and UserPromptSubmit scope loading enforce it for

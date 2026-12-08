@@ -50,6 +50,7 @@ const CONFIG_LABELS = {
   "jev.threshold": "Jev 阈值",
   "jev.timeout_ms": "Jev 超时（毫秒）",
   "adapters.session_start_injection": "会话开场时注入",
+  "adapters.session_start_item_limit": "会话开场最多注入几条",
   "adapters.human_authored_only_injection": "只注入手写记忆",
   "adapters.dreaming_injection": "也注入 Dreaming 核实过的记忆",
   "adapters.subagents_enabled": "采集子 agent 会话",

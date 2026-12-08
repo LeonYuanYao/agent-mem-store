@@ -138,6 +138,7 @@ describe("system API", () => {
     // An allowlisted key whose value looks like a credential is withheld.
     expect(entry("dreaming.model")).toMatchObject({ value: null, hidden: "sensitive", source: "file" });
     expect(entry("adapters.session_start_injection")).toMatchObject({ value: true, source: "file" });
+    expect(entry("adapters.session_start_item_limit")).toMatchObject({ value: 12, source: "default" });
     expect(entry("adapters.excluded_roots")).toMatchObject({ value: ["/tmp/eval-runs"], source: "file" });
     expect(entry("adapters.exec_sessions_enabled")).toMatchObject({ value: true, source: "default" });
   });

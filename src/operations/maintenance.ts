@@ -154,7 +154,7 @@ async function inspectCodexHooks(runtimeRoot: string): Promise<DoctorCheck | nul
 const runtimeSections: readonly { readonly name: string; readonly schema: z.ZodType; readonly effect: string }[] = [
   { name: "dreaming", schema: dreamingConfigurationSchema, effect: "the whole section falls back to its defaults, so dreaming is off" },
   { name: "jev", schema: jevConfigurationSchema, effect: "the whole section is unusable, so Jev filtering is skipped (configuration_unavailable)" },
-  { name: "adapters", schema: adapterSettingsSchema.strict(), effect: "unknown keys are ignored and invalid values fall back to their defaults" }
+  { name: "adapters", schema: adapterSettingsSchema.strict(), effect: "unknown keys are ignored and invalid values fall back to their defaults; an invalid session_start_item_limit turns SessionStart injection off" }
 ];
 
 /** A key as written in config.toml, unless it does not look like an ordinary key name. */

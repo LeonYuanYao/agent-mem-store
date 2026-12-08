@@ -202,7 +202,8 @@ These budgets are upper limits:
 - **UserPromptSubmit**: at most six items and 1,024 tokens. The whole lookup has
   a 1.5-second deadline; on timeout the prompt goes ahead without Memory.
 - **SessionStart** (off by default): Project and Global background, at most 12
-  items and 1,200 tokens, not ranked against any prompt.
+  items (lower it with `session_start_item_limit`) and 1,200 tokens, not ranked
+  against any prompt.
 - **Per conversation**: after 8,192 injected tokens only strongly matching items
   still qualify, at most two per prompt; nothing more is injected after 12,288.
 - **Recent work** (whenever dreaming is enabled, in shadow mode too): when a
@@ -421,6 +422,7 @@ request, so changes need no Worker restart unless noted.
 | Key | Default | Effect |
 | --- | --- | --- |
 | `session_start_injection` | `false` | Inject Project and Global background at SessionStart |
+| `session_start_item_limit` | `12` | At most this many SessionStart items, 1–12. An out-of-range value turns SessionStart injection off |
 | `subagents_enabled` | `false` | Capture and inject subagent Sessions on all three hosts; this also captures Claude Code task-notification reports |
 | `exec_sessions_enabled` | `true` | Serve standalone `codex exec` runs (Codex only); set `false` where they are mostly automation |
 | `excluded_roots` | `[]` | Directories whose Sessions are neither captured nor injected, on all three hosts. `~` expands and a trailing `*` matches by name prefix (`/tmp/mcp_test_multi_*`). A prompt that starts with `ms：` or `ms:` turns MemStore back on for that Session |

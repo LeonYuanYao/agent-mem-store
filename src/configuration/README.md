@@ -27,6 +27,11 @@ configuration keeps the default (ADR-0170). `[adapters].excluded_roots` lists
 directories whose Sessions (Codex and Claude Code) skip the same gate until a `ms：`
 prompt opts them in; missing or invalid configuration excludes nothing (ADR-0173).
 
+`[adapters].session_start_injection` defaults false. When true, SessionStart injects
+at most `[adapters].session_start_item_limit` items (1–12, default 12) within its
+1,200-token budget. An out-of-range limit turns SessionStart injection off; the
+general reader falls back to 12 so the rest of the machine configuration still loads.
+
 `[dreaming]` and `[jev]` are strict: an unknown key or invalid value makes the whole
 section fall back to its defaults (dreaming off, Jev `configuration_unavailable`).
 `adapterSettingsSchema` in hook-display.ts lists the `[adapters]` keys; the runtime

@@ -168,7 +168,7 @@ PreInvocation，MemStore 只在每轮用户提问的第一次调用时采集和�
 下面的预算都是上限，不必用满：
 
 - **UserPromptSubmit**：最多 6 条、1,024 token。整个检索限时 1.5 秒，超时就不带记忆直接发出提问。
-- **SessionStart**（默认关闭）：项目和全局的背景知识，最多 12 条、1,200 token，不按提问排序。
+- **SessionStart**（默认关闭）：项目和全局的背景知识，最多 12 条（可用 `session_start_item_limit` 调低）、1,200 token，不按提问排序。
 - **整段对话**：累计注入 8,192 token 之后，只有匹配很强的条目还能进，每次最多 2 条；累计到 12,288 token 后不再注入。
 - **最近工作**（只要开启 dreaming 就有，shadow 模式也一样）：会话空闲 20 分钟后，生成一条简短笔记，
   记下工作进行到哪里。同一项目下一个会话的第一次提问会收到最新的 3 条，不占上面的预算。
@@ -341,6 +341,7 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | 键 | 默认 | 作用 |
 | --- | --- | --- |
 | `session_start_injection` | `false` | 在 SessionStart 注入项目和全局的背景知识 |
+| `session_start_item_limit` | `12` | SessionStart 最多注入几条，取 1–12；超出范围时 SessionStart 注入关闭 |
 | `subagents_enabled` | `false` | 采集和注入子 agent 的会话，三个宿主都适用；打开后也会采集 Claude Code 的 task-notification 报告 |
 | `exec_sessions_enabled` | `true` | 是否服务独立运行的 `codex exec`（仅 Codex）；这类运行大多是自动化任务的机器上可设为 `false` |
 | `excluded_roots` | `[]` | 在这些目录启动的会话不采集也不注入，三个宿主都适用。`~` 会展开，末尾的 `*` 按名称前缀匹配（如 `/tmp/mcp_test_multi_*`）。以 `ms：` 或 `ms:` 开头的提问可以为该会话重新打开 MemStore |

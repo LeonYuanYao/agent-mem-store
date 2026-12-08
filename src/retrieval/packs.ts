@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { ConversationView } from "./conversation-cache.js";
 import { selectConversationContext } from "./conversation-context.js";
 import { openRuntimeDatabase } from "../runtime/database.js";
-import { readInjectionAuthorityGate, readSessionStartInjection, type InjectionAuthorityGate } from "../configuration/hook-display.js";
+import { readInjectionAuthorityGate, readSessionStartSettings, type InjectionAuthorityGate } from "../configuration/hook-display.js";
 import { dreamingPolicyVersion } from "../memories/origins.js";
 import type { EmbeddingAdapter } from "./index.js";
 import { isAgentNotification } from "../contracts/prompt-text.js";
@@ -28,7 +28,6 @@ import {
 const tokenizer = o200kTokenizer;
 const SESSION_TOKEN_LIMIT = 1200;
 const ALWAYS_TOKEN_LIMIT = 600;
-const SESSION_ITEM_LIMIT = 12;
 const SESSION_IDENTITY_LIMIT = 4;
 const PROMPT_TARGET_LIMIT = 600;
 const PROMPT_HARD_LIMIT = 1024;
@@ -852,7 +851,7 @@ async function prepareSessionStartShadowPackCore(
   const started = performance.now();
   const requestedAt = z.iso.datetime().parse(request.requestedAt);
   let epochId = `msepoch_${randomUUID()}`;
-  const startupEnabled = await readSessionStartInjection(request.runtimeRoot);
+  const { enabled: startupEnabled, itemLimit } = await readSessionStartSettings(request.runtimeRoot);
   if (!startupEnabled) {
     epochId = (await loadEpoch(request.runtimeRoot, request.sessionId, request.projectId, requestedAt)).epochId;
   }
@@ -907,7 +906,7 @@ async function prepareSessionStartShadowPackCore(
   let alwaysTokens = 0;
   let selectedRenderedTokenCount = 0;
   const trySelect = (memory: IndexedMemory, always: boolean): boolean => {
-    if (selected.length >= SESSION_ITEM_LIMIT) return true;
+    if (selected.length >= itemLimit) return true;
     if (selectedRenderedTokenCount > 0 &&
         SESSION_TOKEN_LIMIT - selectedRenderedTokenCount < MINIMUM_SESSION_ITEM_INCREMENT) {
       return true;
@@ -949,7 +948,7 @@ async function prepareSessionStartShadowPackCore(
     selectedRenderedTokenCount = trial.renderedTokenCount;
     if (always) alwaysTokens += itemTokens;
     if (representation.kind === "identity") identityCount += 1;
-    return selected.length >= SESSION_ITEM_LIMIT;
+    return selected.length >= itemLimit;
   };
   const indexRevisionId = z.string().parse(active.index_revision_id);
   const alwaysStats = await visitPagedSessionCandidates({
@@ -966,7 +965,7 @@ async function prepareSessionStartShadowPackCore(
       ? {}
       : { foregroundControl: request.foregroundControl })
   });
-  const dynamicStats = selected.length >= SESSION_ITEM_LIMIT
+  const dynamicStats = selected.length >= itemLimit
     ? { rowsExamined: 0, bucketPageCount: 0, terminalStopReason: "pack_limit_reached" }
     : await visitPagedSessionCandidates({
         runtimeRoot: request.runtimeRoot,

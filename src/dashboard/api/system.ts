@@ -131,7 +131,7 @@ const configAllowlist: readonly { readonly section: string; readonly keys: reado
   {
     section: "adapters",
     keys: [
-      "session_start_injection", "human_authored_only_injection", "dreaming_injection", "subagents_enabled",
+      "session_start_injection", "session_start_item_limit", "human_authored_only_injection", "dreaming_injection", "subagents_enabled",
       "exec_sessions_enabled", "excluded_roots", "hook_display", "claude_hook_display", "antigravity_hook_display"
     ],
     defaults: adapterDisplaySchema.parse({})
