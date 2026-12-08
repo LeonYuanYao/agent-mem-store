@@ -4,10 +4,9 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { memoryCategoryPrecedence } from "../../memories/categories.js";
 import type { DashboardContext } from "../context.js";
 import type { Route } from "../http.js";
-import { memorySummary, summaryLookups, type MemorySummary } from "./shared.js";
+import { categoryRank, memorySummary, summaryLookups, type MemorySummary } from "./shared.js";
 
 // ---------- Floor plan ----------
 
@@ -34,7 +33,6 @@ export interface FloorplanRoom {
 }
 
 const textLimit = 120;
-const categoryOrder = new Map<string, number>(memoryCategoryPrecedence.map((category, index) => [category, index]));
 
 function clip(text: string): string {
   const compact = text.replace(/\s+/gu, " ").trim();
@@ -47,10 +45,10 @@ function excerptOf(text: string): string {
   return first.length > 60 ? `${first.slice(0, 59)}…` : first;
 }
 
-/** Tiles read as floor paving: grouped by category, Human-authored first within each, oldest first. */
+/** Tiles read as floor paving: grouped by category in display order, Human-authored first within each, oldest first. */
 function tileOrder(left: MemorySummary, right: MemorySummary): number {
-  const leftCategory = categoryOrder.get(left.category ?? "") ?? categoryOrder.size;
-  const rightCategory = categoryOrder.get(right.category ?? "") ?? categoryOrder.size;
+  const leftCategory = categoryRank(left.category ?? "");
+  const rightCategory = categoryRank(right.category ?? "");
   if (leftCategory !== rightCategory) return leftCategory - rightCategory;
   if (left.authority !== right.authority) return left.authority === "human_authored" ? -1 : 1;
   return (left.ref ?? Number.MAX_SAFE_INTEGER) - (right.ref ?? Number.MAX_SAFE_INTEGER);

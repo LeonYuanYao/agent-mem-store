@@ -57,8 +57,9 @@ describe("palace map over an indexed fixture", () => {
     expect(labels).not.toContain("M:6");
     expect(labels).toHaveLength(active.length);
 
-    // Tiles are grouped by category in precedence order: safety (M:5) before preference (M:1) in the central hall.
-    expect(rooms[0]?.memories.map((memory) => memory.label)).toEqual(["M:5", "M:1"]);
+    // Tiles are grouped by category in display order: the five knowledge categories first, so preference (M:1)
+    // comes before the legacy safety category (M:5) in the central hall.
+    expect(rooms[0]?.memories.map((memory) => memory.label)).toEqual(["M:1", "M:5"]);
 
     // Private text never leaves the server; normal text is the compact form, clipped.
     const privateMemory = rooms[2]?.memories.find((memory) => memory.label === "M:7");

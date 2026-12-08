@@ -1,15 +1,48 @@
 // Labels and formatting shared by every page. Keep wording here so pages stay consistent.
 
+/** The five knowledge categories (ADR-0197), in the order every list shows them. */
+export const KNOWLEDGE_CATEGORIES = [
+  "preference_constraint",
+  "architecture_contract",
+  "workflow_environment_toolchain",
+  "failure_recovery_hazard",
+  "durable_reference"
+];
+
+/** Older categories: still valid in existing Memory but no longer assigned. Show them only where such Memory exists. */
+export const LEGACY_CATEGORIES = ["safety_data_integrity", "applicability_limitation"];
+
+/** Key order is the display order: the five, then the legacy ones, then tombstone. */
 export const CATEGORY_LABELS = {
-  safety_data_integrity: "安全与数据",
-  applicability_limitation: "适用边界",
-  preference_constraint: "偏好与约束",
-  architecture_contract: "架构约定",
-  failure_recovery_hazard: "故障与坑",
-  workflow_environment_toolchain: "工作流与工具",
-  durable_reference: "参考资料",
+  preference_constraint: "要求与决定",
+  architecture_contract: "系统机制",
+  workflow_environment_toolchain: "操作与环境",
+  failure_recovery_hazard: "坑与故障",
+  durable_reference: "资料与背景",
+  safety_data_integrity: "安全与数据（旧）",
+  applicability_limitation: "适用边界（旧）",
   tombstone: "已清除"
 };
+
+/** One line on what belongs in each of the five, for pickers. */
+export const CATEGORY_HINTS = {
+  preference_constraint: "用户定的偏好、要求、规矩：agent 该怎么做、产出要什么样",
+  architecture_contract: "系统、代码、接口客观上怎么运作：设计、行为规则、参数含义、默认值",
+  workflow_environment_toolchain: "怎么做事：步骤、命令、流程，以及本机的实际环境和配置",
+  failure_recovery_hazard: "不知道就会出错的地方，故障怎么查、怎么恢复",
+  durable_reference: "资料在哪、项目背景、人和代号、版本定位"
+};
+
+/** The importance tag for safety-relevant Memory: critical priority and protection from automatic archiving. */
+export const SAFETY_TAG = "safety";
+
+const CATEGORY_ORDER = Object.keys(CATEGORY_LABELS);
+
+/** Sort position of a category: the five, the legacy ones, tombstone, then anything else (unknown). */
+export function categoryRank(category) {
+  const index = CATEGORY_ORDER.indexOf(category);
+  return index === -1 ? CATEGORY_ORDER.length : index;
+}
 
 export const AUTHORITY_LABELS = { human_authored: "用户手写", agent_derived: "Agent 提炼" };
 export const ORIGIN_LABELS = { direct_human_assertion: "用户直述", model_extraction: "模型提炼", manual_edit: "手动编辑" };

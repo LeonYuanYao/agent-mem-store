@@ -26,7 +26,7 @@ operations as the CLI and MCP; it owns no domain policy.
 
 ```text
 browser ──HTTP──► server.ts guard ──► api/<area>.ts ──reads──► context.read (read-only SQLite) / store (Vault files)
-                                               └──writes──► operations/* (memory-lifecycle, memory-scope, remember, rule-suggestions)
+                                               └──writes──► operations/* (memory-lifecycle, memory-scope, memory-category, remember, rule-suggestions)
                                                             dreaming/instructions (dismiss)
 ```
 
@@ -46,6 +46,23 @@ check without one shows its name, so add a label with each new check.
 - Writes call the owning operation. They take `{ apply: boolean }`: `false` returns the operation's
   preview, `true` applies. After any POST the server clears caches (`context.invalidate()`).
 - Memories in lists use `MemorySummary` from [api/shared.ts](api/shared.ts).
+- Categories (ADR-0197): every list shows the five knowledge categories first, in the order of
+  `knowledgeCategorySchema` (要求与决定, 系统机制, 操作与环境, 坑与故障, 资料与背景), then the legacy
+  `safety_data_integrity` and `applicability_limitation` (「安全与数据（旧）」「适用边界（旧）」) only where some
+  Memory still carries them, then tombstone and unreadable. On the server use `listedCategories()` and
+  `categoryRank()` from [api/shared.ts](api/shared.ts) (`/api/meta` `categories`, overview, map tiles); in the
+  browser use `CATEGORY_LABELS` key order, `CATEGORY_HINTS` and `categoryRank()` from
+  [web/lib/format.js](web/lib/format.js). Safety is the importance tag `safety`, not a category.
+- `POST /api/memories/:ref/category` with `{ category, safety?, apply }` files a Memory under one of the five
+  through `operations/memory-category.ts`: `category` must be one of the five, `safety` sets (`true`) or clears
+  (`false`) the safety mark and is left as it is when omitted. Only an active Memory: archived or tombstoned
+  answers 409 (`memory_not_active`, `memory_tombstoned`). `apply: false` returns the preview (`state` `preview` or
+  `unchanged`, `from`, `to`, `safety: { from, to }`); `apply: true` writes a new revision (`recategorized`, with
+  `revisionId`) changing only the category, its single category tag and the safety tag. A Human-authored Memory
+  is revised with Human authority and stays Human-authored. The result also carries the Memory `label`.
+- `POST /api/memories` (新建记忆) takes an optional `category`, one of the five; omitted, the operation files the
+  assertion under `durable_reference`. The page preselects 要求与决定, since most hand-written notes are rules.
+  The detail page's 「改类别」 action previews the change (from → to, safety mark) before applying it.
 - Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`. The receipt list shows a read as the Memory's reference and its body on one line (`readMemory`), never a private Memory's text.
 
 ## State and side effects

@@ -109,6 +109,27 @@
   .mdet-head__actions { max-width: none; justify-content: flex-start; }
 }
 
+.chip--safety { background: var(--cinnabar-soft); color: var(--cinnabar); font-weight: 500; }
+
+/* ---------- Category picker and safety mark (新建记忆, 改类别) ---------- */
+
+.catpick { display: flex; flex-direction: column; gap: 4px; }
+.catpick__item {
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: start; gap: 8px;
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); cursor: pointer;
+}
+.catpick__item:hover { background: var(--surface-2); }
+.catpick__item:has(input:checked) { border-color: var(--azurite); background: var(--azurite-soft); }
+.catpick__item input { margin: 3px 0 0; accent-color: var(--azurite); }
+.catpick__dot { margin-top: 5px; }
+.catpick__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.catpick__name { font-weight: 500; color: var(--ink); }
+.catpick__hint { font-size: var(--step--1); color: var(--ink-3); }
+.mcat-check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; cursor: pointer; }
+.mcat-check input { margin: 3px 0 0; accent-color: var(--cinnabar); }
+.mcat-check__text { display: flex; flex-direction: column; gap: 1px; }
+.mcat-change { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+
 /* ---------- 新建记忆 (#/remember) ---------- */
 
 .mrem-form { gap: 16px; }

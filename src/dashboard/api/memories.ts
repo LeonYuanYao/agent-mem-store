@@ -3,7 +3,8 @@ import { isAbsolute, join, relative } from "node:path";
 
 import { z } from "zod";
 
-import { memoryCategorySchema } from "../../memories/categories.js";
+import { knowledgeCategorySchema, memoryCategorySchema } from "../../memories/categories.js";
+import { applyMemoryCategoryChange, previewMemoryCategoryChange } from "../../operations/memory-category.js";
 import { applyMemoryLifecycleChange, previewMemoryLifecycleChange } from "../../operations/memory-lifecycle.js";
 import { applyMemoryScopeChange, previewMemoryScopeChange } from "../../operations/memory-scope.js";
 import { rememberAssert } from "../../operations/remember.js";
@@ -599,11 +600,20 @@ const scopeBodySchema = z.object({
   apply: z.boolean()
 });
 
+/** Files a Memory under one of the five knowledge categories (ADR-0197); `safety` sets or clears the safety mark. */
+const categoryBodySchema = z.object({
+  category: knowledgeCategorySchema,
+  safety: z.boolean().optional(),
+  apply: z.boolean()
+});
+
 const rememberBodySchema = z.object({
   text: z.string().trim().min(1, "text must not be empty").max(20_000),
   scope: z.enum(["global", "project"]),
   projectId: z.string().trim().min(1).optional(),
   startup: z.enum(["auto", "always", "never"]).default("auto"),
+  /** Omitted: the operation's default (durable_reference). */
+  category: knowledgeCategorySchema.optional(),
   apply: z.boolean()
 });
 
@@ -664,6 +674,29 @@ async function changeScope(reference: string, body: unknown, context: DashboardC
   return { ...result, label: record.label, fromName, toName, successorLabel: result.successor?.memoryRef ?? null };
 }
 
+async function changeCategory(reference: string, body: unknown, context: DashboardContext) {
+  const input = categoryBodySchema.parse(body);
+  const record = await context.store.get(reference);
+  if (record.lifecycle === "tombstone") {
+    throw new HttpError(409, "memory_tombstoned", `${record.label} 已清除正文，不能改类别。`);
+  }
+  if (record.lifecycle !== "active") {
+    throw new HttpError(409, "memory_not_active", `${record.label} 已归档；先恢复它，再改类别。`);
+  }
+  const request = {
+    runtimeRoot: context.runtimeRoot,
+    vaultRoot: context.vaultRoot,
+    memory: record.id,
+    category: input.category,
+    changedAt: context.now(),
+    ...(input.safety === undefined ? {} : { safety: input.safety })
+  };
+  const result = input.apply
+    ? await guardedWrite(() => applyMemoryCategoryChange(request))
+    : await previewMemoryCategoryChange(request);
+  return { ...result, label: record.label };
+}
+
 async function remember(body: unknown, context: DashboardContext) {
   const input = rememberBodySchema.parse(body);
   if (input.scope === "project" && input.projectId === undefined) {
@@ -678,6 +711,7 @@ async function remember(body: unknown, context: DashboardContext) {
     body: input.text,
     scope: input.scope,
     startup: input.startup,
+    ...(input.category === undefined ? {} : { category: input.category }),
     preview: !input.apply,
     assertedAt: context.now()
   }));
@@ -727,5 +761,11 @@ export const routes: readonly Route[] = [
     pattern: "/api/memories/:ref/scope",
     name: "memories.scope",
     handler: (request, context) => changeScope(request.params.ref ?? "", request.body, context)
+  },
+  {
+    method: "POST",
+    pattern: "/api/memories/:ref/category",
+    name: "memories.category",
+    handler: (request, context) => changeCategory(request.params.ref ?? "", request.body, context)
   }
 ];

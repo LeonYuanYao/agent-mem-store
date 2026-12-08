@@ -1,8 +1,8 @@
 // 新建记忆: write one Human-authored memory, preview it, then save and open it.
 
 import { h, mount } from "../lib/dom.js";
-import { authorityMark, button, confirmAction, errorBox, loading, panel, segmented, select } from "../lib/ui.js";
-import { STARTUP_LABELS, label, num } from "../lib/format.js";
+import { authorityMark, button, categoryPicker, confirmAction, errorBox, loading, panel, segmented, select } from "../lib/ui.js";
+import { CATEGORY_LABELS, KNOWLEDGE_CATEGORIES, STARTUP_LABELS, label, num } from "../lib/format.js";
 
 const STARTUP_HINTS = {
   auto: "按相关性注入：只在提问和它相关时注入。大多数记忆选这个。",
@@ -40,7 +40,7 @@ function describePreview(preview, request, app) {
       "，保存不会重复创建。"));
   } else if (!blocked && (preview.would_create ?? []).includes("canonical_memory")) {
     items.push(h("p", { class: "mrem-line mrem-line--ok" },
-      `将新建一条用户手写记忆：作用域「${scopeName(app, request.scope, request.projectId)}」，${label(STARTUP_LABELS, request.startup)}，类别先记为「参考资料」。`));
+      `将新建一条用户手写记忆：作用域「${scopeName(app, request.scope, request.projectId)}」，${label(STARTUP_LABELS, request.startup)}，类别「${label(CATEGORY_LABELS, preview.category ?? request.category)}」。`));
   }
   for (const warning of warnings) {
     const text = WARNING_TEXT[warning.code]?.(warning) ?? `注意：${warning.code}`;
@@ -59,7 +59,9 @@ export default async function render({ root, query, app }) {
     // MemStore files memories under a Project by default; Global needs an explicit choice.
     scope: query.get("scope") === "global" && !requestedProject ? "global" : "project",
     projectId: requestedProject,
-    startup: ["auto", "always", "never"].includes(query.get("startup")) ? query.get("startup") : "auto"
+    startup: ["auto", "always", "never"].includes(query.get("startup")) ? query.get("startup") : "auto",
+    // Most hand-written notes are rules, so 要求与决定 comes preselected.
+    category: KNOWLEDGE_CATEGORIES.includes(query.get("category")) ? query.get("category") : "preference_constraint"
   };
 
   const textarea = h("textarea", {
@@ -83,7 +85,8 @@ export default async function render({ root, query, app }) {
       text: textarea.value.trim(),
       scope: state.scope,
       ...(state.scope === "project" ? { projectId: state.projectId } : {}),
-      startup: state.startup
+      startup: state.startup,
+      category: state.category
     };
   }
 
@@ -191,6 +194,13 @@ export default async function render({ root, query, app }) {
             mount(previewHost);
           }, { class: "select mrem-startup" }),
           startupHint),
+        h("div", { class: "field" },
+          h("span", { class: "field__label" }, "类别"),
+          categoryPicker(state.category, (value) => {
+            state.category = value;
+            mount(previewHost);
+          }),
+          h("span", { class: "field__hint" }, "按这条记忆主要告诉 Agent 什么来选。")),
         h("div", { class: "row" },
           button("预览", () => void preview()),
           button("保存", save, { variant: "primary", iconName: "check" })),
@@ -201,7 +211,7 @@ export default async function render({ root, query, app }) {
       body: h("ul", { class: "mdet-list mrem-notes" },
         h("li", null, "记忆写成 Vault 里的一个 Markdown 文件，带朱砂「印」的标记表示用户手写。"),
         h("li", null, "全局记忆对所有项目生效；项目记忆只在那个项目的会话里注入。"),
-        h("li", null, "以后想改，在 Obsidian 里直接编辑文件，或在记忆详情页归档后重写。"),
+        h("li", null, "以后想改，在 Obsidian 里直接编辑文件，或在记忆详情页归档后重写；类别可以在详情页用「改类别」调整。"),
         h("li", null, "内容像密钥或密码时不会保存；疑似凭据会先隔离，等你确认。"))
     })));
   if (!state.text) textarea.focus();

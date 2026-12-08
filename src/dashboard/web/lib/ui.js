@@ -3,7 +3,7 @@
 import { h, s, mount } from "./dom.js";
 import { href } from "./router.js";
 import {
-  AUTHORITY_LABELS, CATEGORY_LABELS, LIFECYCLE_LABELS, ago, categoryColor, label, num
+  AUTHORITY_LABELS, CATEGORY_HINTS, CATEGORY_LABELS, KNOWLEDGE_CATEGORIES, LIFECYCLE_LABELS, ago, categoryColor, label, num
 } from "./format.js";
 
 // ---------- Icons (24×24 stroke paths) ----------
@@ -26,6 +26,7 @@ const ICONS = {
   archive: "M3 4h18v4H3zM5 8v12h14V8M10 12h4",
   restore: "M3 12a9 9 0 1 0 3-6.7M3 4v5h5",
   move: "M5 12h14M15 8l4 4-4 4M9 8l-4 4 4 4",
+  tag: "M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01",
   back: "M15 18l-6-6 6-6",
   star: "M12 3l2.6 5.6 6 .7-4.5 4.1 1.3 6L12 16.8 6.6 19.4l1.3-6L3.4 9.3l6-.7z",
   check: "M5 12l5 5 9-10",
@@ -47,6 +48,11 @@ export function categoryChip(category) {
   return h("span", { class: "chip", title: "类别" },
     h("span", { class: "chip__dot", style: { background: categoryColor(category) } }),
     label(CATEGORY_LABELS, category));
+}
+
+/** The safety mark (importance tag `safety`): critical priority, never archived automatically. */
+export function safetyChip() {
+  return h("span", { class: "chip chip--safety", title: "安全相关：注入时优先级最高，不会被自动归档" }, "安全");
 }
 
 export function scopeChip(scope) {
@@ -196,6 +202,21 @@ export function segmented(options, current, onChange, ariaLabel) {
       "aria-pressed": String(option.value === current),
       onClick: () => onChange(option.value)
     }, option.label)));
+}
+
+let pickerCount = 0;
+
+/** Radio list of the five knowledge categories, each with its color and hint; calls onChange(category). */
+export function categoryPicker(current, onChange, ariaLabel = "类别") {
+  pickerCount += 1;
+  const name = `catpick-${pickerCount}`;
+  return h("div", { class: "catpick", role: "radiogroup", "aria-label": ariaLabel },
+    KNOWLEDGE_CATEGORIES.map((category) => h("label", { class: "catpick__item" },
+      h("input", { type: "radio", name, value: category, checked: category === current, onChange: () => onChange(category) }),
+      h("span", { class: "chip__dot catpick__dot", style: { background: categoryColor(category) } }),
+      h("span", { class: "catpick__text" },
+        h("span", { class: "catpick__name" }, CATEGORY_LABELS[category]),
+        h("span", { class: "catpick__hint" }, CATEGORY_HINTS[category])))));
 }
 
 /** <select> from [{ value, label }]. */

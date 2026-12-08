@@ -6,7 +6,8 @@ import {
   button, empty, errorBox, hideTooltip, loading, memoryList, panel, pager, segmented, select, showTooltip
 } from "../lib/ui.js";
 import {
-  AUTHORITY_LABELS, CATEGORY_LABELS, SENSITIVITY_LABELS, STARTUP_LABELS, VALIDITY_LABELS, categoryColor, label, num
+  AUTHORITY_LABELS, CATEGORY_LABELS, KNOWLEDGE_CATEGORIES, SENSITIVITY_LABELS, STARTUP_LABELS, VALIDITY_LABELS, categoryColor, categoryRank,
+  label, num
 } from "../lib/format.js";
 
 const KEYS = ["q", "scope", "project", "authority", "lifecycle", "category", "startup", "validity", "sensitivity", "sort", "order", "page"];
@@ -108,8 +109,10 @@ export default async function render({ root, query, app }) {
   }
 
   function renderFilters() {
-    const categories = Object.fromEntries((app.meta.categories?.length ? app.meta.categories : Object.keys(CATEGORY_LABELS).filter((key) => key !== "tombstone"))
-      .map((category) => [category, label(CATEGORY_LABELS, category)]));
+    // The five knowledge categories, then legacy ones only where such Memory exists (the server's meta decides).
+    const listed = app.meta.categories?.length ? [...app.meta.categories] : [...KNOWLEDGE_CATEGORIES];
+    if (state.category && !listed.includes(state.category)) listed.push(state.category);
+    const categories = Object.fromEntries(listed.map((category) => [category, categoryName(category)]));
     mount(scopeHost,
       segmented([
         { value: "all", label: counted("全部", sum(facets?.scope)) },
@@ -142,10 +145,9 @@ export default async function render({ root, query, app }) {
   }
 
   function categoryBar(facet) {
-    const order = [...(app.meta.categories?.length ? app.meta.categories : Object.keys(CATEGORY_LABELS)), "tombstone", "unknown"];
     const parts = Object.entries(facet)
       .filter(([, value]) => value > 0)
-      .sort(([left], [right]) => order.indexOf(left) - order.indexOf(right));
+      .sort(([left], [right]) => categoryRank(left) - categoryRank(right));
     const total = parts.reduce((sum, [, value]) => sum + value, 0);
     if (!total) return null;
     const pick = (category) => update({ category: state.category === category ? "" : category });

@@ -1,16 +1,16 @@
 // One memory: body, metadata, semantic contract, injection history, revisions,
-// provenance and similar memories, with archive / restore and rescope actions.
+// provenance and similar memories, with archive / restore, rescope and recategorize actions.
 
 import { h, mount } from "../lib/dom.js";
 import { markdown } from "../lib/markdown.js";
 import { bars, legend } from "../lib/charts.js";
 import {
-  authorityMark, button, categoryChip, chip, confirmAction, copyText, empty, errorBox, icon, keyValues,
-  lifecycleChip, loading, memoryRow, modal, panel, scopeChip, segmented, select
+  authorityMark, button, categoryChip, categoryPicker, chip, confirmAction, copyText, empty, errorBox, icon, keyValues,
+  lifecycleChip, loading, memoryRow, modal, panel, safetyChip, scopeChip, segmented, select
 } from "../lib/ui.js";
 import {
-  AUTHORITY_LABELS, BAND_LABELS, CALLER_LABELS, ORIGIN_LABELS, READ_OPERATION_LABELS, SENSITIVITY_LABELS, STARTUP_LABELS,
-  VALIDITY_LABELS, ago, clip, date, dateTime, label, num
+  AUTHORITY_LABELS, BAND_LABELS, CALLER_LABELS, CATEGORY_LABELS, KNOWLEDGE_CATEGORIES, ORIGIN_LABELS, READ_OPERATION_LABELS,
+  SAFETY_TAG, SENSITIVITY_LABELS, STARTUP_LABELS, VALIDITY_LABELS, ago, clip, date, dateTime, label, num
 } from "../lib/format.js";
 
 const CALLER_COLORS = { user_prompt: "var(--azurite)", session_start: "var(--malachite)", explicit: "var(--ochre)", read: "var(--ink-3)" };
@@ -40,6 +40,10 @@ const NEIGHBOR_REASONS = {
 
 function memoryPath(reference) {
   return `/api/memories/${encodeURIComponent(reference)}`;
+}
+
+function hasSafety(memory) {
+  return (memory.importance ?? []).includes(SAFETY_TAG);
 }
 
 function memoryLink(app, link) {
@@ -128,6 +132,7 @@ function header(memory, app) {
       ? h("a", { class: "btn btn--small btn--ghost", href: memory.obsidianUrl, title: "用 Obsidian 打开这条记忆的文件" }, icon("external", "btn__icon"), "在 Obsidian 中打开")
       : null,
     memory.lifecycle === "active" ? button("改作用域", () => openRescope(memory, app), { small: true, iconName: "move" }) : null,
+    memory.lifecycle === "active" ? button("改类别", () => openRecategorize(memory, app), { small: true, iconName: "tag" }) : null,
     memory.lifecycle === "active"
       ? button("归档", () => openLifecycle(memory, app, "archive"), { small: true, iconName: "archive", variant: "danger" })
       : null
@@ -141,6 +146,7 @@ function header(memory, app) {
       h("div", { class: "memrow__meta" },
         scopeChip(memory.scope),
         categoryChip(memory.category),
+        hasSafety(memory) ? safetyChip() : null,
         h("span", { class: "chip" }, label(AUTHORITY_LABELS, memory.authority)),
         lifecycleChip(memory.lifecycle),
         memory.sensitivity === "private" ? chip("私密", "private") : null,
@@ -371,7 +377,9 @@ function factsPanel(memory, app) {
         ["类别", (memory.categories?.length ? memory.categories : [memory.category]).filter(Boolean).length
           ? h("span", { class: "mdet-chips" }, (memory.categories?.length ? memory.categories : [memory.category]).map((category) => categoryChip(category)))
           : "—"],
-        ["重要性", memory.importance?.length ? h("span", { class: "mdet-chips" }, memory.importance.map((tag) => chip(tag))) : "—"],
+        ["重要性", memory.importance?.length
+          ? h("span", { class: "mdet-chips" }, memory.importance.map((tag) => (tag === SAFETY_TAG ? safetyChip() : chip(tag))))
+          : "—"],
         ["注入方式", label(STARTUP_LABELS, memory.startup)],
         ["有效性", validityText || "—"],
         ["创建于", memory.createdAt ? h("span", { title: memory.createdAt }, dateTime(memory.createdAt)) : "—"],
@@ -517,6 +525,87 @@ function confirmRescope(memory, app, request) {
       void app.refreshMeta?.();
       if (result.successorLabel) app.navigate(app.href(`/memory/${encodeURIComponent(result.successorLabel)}`));
       else app.rerender();
+    }
+  });
+}
+
+function openRecategorize(memory, app) {
+  const legacy = !KNOWLEDGE_CATEGORIES.includes(memory.category);
+  // A legacy safety_data_integrity Memory moves its safety into the mark, so the box starts checked.
+  const choice = {
+    category: legacy ? "" : memory.category,
+    safety: hasSafety(memory) || memory.category === "safety_data_integrity"
+  };
+  const errorHost = h("div");
+  const safetyBox = h("input", { type: "checkbox", checked: choice.safety, onChange: (event) => { choice.safety = event.target.checked; } });
+  const form = h("div", { class: "stack" },
+    h("p", null, `${memory.label} 现在的类别是「${label(CATEGORY_LABELS, memory.category)}」${hasSafety(memory) ? "，带安全标记" : ""}。`,
+      legacy ? "这个类别已不再使用，请从下面五类里选一个。" : "按这条记忆主要告诉 Agent 什么来选。"),
+    h("div", { class: "field" }, h("span", { class: "field__label" }, "改为"),
+      categoryPicker(choice.category, (value) => {
+        choice.category = value;
+        mount(errorHost);
+      }, "目标类别")),
+    h("label", { class: "mcat-check" }, safetyBox,
+      h("span", { class: "mcat-check__text" },
+        h("span", null, "标记为安全相关"),
+        h("span", { class: "field__hint" }, "主旨是保护机密或凭据、防止数据丢失、防止不可逆或破坏性操作时勾选。带标记的记忆注入时优先级最高，不会被自动归档。"))),
+    errorHost);
+  modal({
+    title: `改类别：${memory.label}`,
+    body: form,
+    actions: [
+      { label: "取消" },
+      {
+        label: "下一步",
+        variant: "primary",
+        onClick: (close) => {
+          if (!choice.category) {
+            mount(errorHost, errorBox(new Error("先选择一个类别。")));
+            return;
+          }
+          close();
+          confirmRecategorize(memory, app, { category: choice.category, safety: choice.safety });
+        }
+      }
+    ]
+  });
+}
+
+function confirmRecategorize(memory, app, request) {
+  const path = `${memoryPath(memory.label)}/category`;
+  const safetyText = (safety) => {
+    if (safety.from === safety.to) return safety.to ? "保留安全标记。" : null;
+    return safety.to ? "加上安全标记：注入时优先级最高，不会被自动归档。" : "去掉安全标记。";
+  };
+  confirmAction({
+    title: `改类别：${memory.label}`,
+    preview: () => app.api.post(path, { ...request, apply: false }),
+    describe: (preview) => preview.state === "unchanged"
+      ? h("p", null, `${memory.label} 已经是「${label(CATEGORY_LABELS, preview.to)}」，安全标记也没有变化，不需要修改。`)
+      : h("div", { class: "stack" },
+        h("div", { class: "preview-box mcat-change" },
+          categoryChip(preview.from), preview.safety.from ? safetyChip() : null,
+          h("span", { "aria-label": "改为" }, "→"),
+          categoryChip(preview.to), preview.safety.to ? safetyChip() : null),
+        h("ul", { class: "mdet-list" },
+          h("li", null, preview.from === preview.to
+            ? `类别仍是「${label(CATEGORY_LABELS, preview.to)}」。`
+            : `类别从「${label(CATEGORY_LABELS, preview.from)}」改为「${label(CATEGORY_LABELS, preview.to)}」。`),
+          safetyText(preview.safety) ? h("li", null, safetyText(preview.safety)) : null,
+          h("li", null, "写一个新修订：正文、作用域、来源和编号都不变，旧修订留在修订历史里。"),
+          memory.authority === "human_authored" ? h("li", null, "这是用户手写的记忆：按你的要求修订，仍然是用户手写。") : null)),
+    canApply: (preview) => preview.state !== "unchanged",
+    confirmLabel: "修改",
+    apply: () => app.api.post(path, { ...request, apply: true }),
+    onDone: (result) => {
+      if (result.state === "unchanged") {
+        app.toast("类别没有变化");
+        return;
+      }
+      app.toast(`${memory.label} 已改为「${label(CATEGORY_LABELS, result.to)}」${result.safety.to ? "，带安全标记" : ""}`, "ok");
+      void app.refreshMeta?.();
+      app.rerender();
     }
   });
 }
