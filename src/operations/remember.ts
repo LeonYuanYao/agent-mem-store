@@ -3,6 +3,8 @@ import { access, readFile, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
+import { knowledgeCategorySchema, type KnowledgeCategory } from "../memories/categories.js";
+
 import {
   assertHumanKnowledge,
   recordHumanGlobalAuthorization
@@ -89,10 +91,13 @@ export async function rememberAssert(request: {
   readonly body: string;
   readonly scope: RememberScope;
   readonly startup: StartupPolicy;
+  /** The knowledge category (ADR-0197); assertions default to durable_reference. */
+  readonly category?: KnowledgeCategory;
   readonly preview: boolean;
   readonly assertedAt: string;
 }): Promise<unknown> {
   const body = z.string().min(1).parse(request.body);
+  const category = knowledgeCategorySchema.parse(request.category ?? "durable_reference");
   const sensitivity = classifyLocalSensitivity(body);
   if (request.preview) {
     const inspected = request.scope === "global"
@@ -117,6 +122,7 @@ export async function rememberAssert(request: {
       authority: "human_authored",
       scope: plannedScope,
       startup: request.startup,
+      category,
       would_create: sensitivity.state === "normal" && !projectBlocked && existing === undefined
         ? [
             ...(inspected?.status === "unresolved" ? ["project_registry_entry"] : []),
@@ -167,7 +173,7 @@ export async function rememberAssert(request: {
     vaultRoot: request.vaultRoot,
     scope,
     body,
-    primaryCategory: "durable_reference",
+    primaryCategory: category,
     startup: request.startup,
     assertedAt: request.assertedAt,
     sourceIdentity: "remember.assert"
@@ -177,6 +183,7 @@ export async function rememberAssert(request: {
     authority: "human_authored",
     scope,
     startup: request.startup,
+    category,
     ...result,
     ...(globalAuthorizationId === undefined ? {} : { global_authorization_id: globalAuthorizationId }),
     next: `memstore operation status ${result.operationId} --json`

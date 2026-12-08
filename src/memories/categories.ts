@@ -162,3 +162,43 @@ export function mapLegacyCategory(
     usedFallback: tags.length === 0
   };
 }
+
+/**
+ * The five kinds of knowledge a Memory is filed under (ADR-0197). Each Memory takes exactly one,
+ * chosen for what it mainly tells an agent. `safety_data_integrity` and `applicability_limitation`
+ * stay valid for older Memory but are no longer assigned: safety is the `safety` importance tag,
+ * and applicability lives in the applicability fields.
+ */
+export const knowledgeCategorySchema = z.enum([
+  "preference_constraint",
+  "architecture_contract",
+  "workflow_environment_toolchain",
+  "failure_recovery_hazard",
+  "durable_reference"
+]);
+
+export type KnowledgeCategory = z.infer<typeof knowledgeCategorySchema>;
+
+/** The importance tag for safety-relevant Memory: critical priority and protection from automatic archiving. */
+export const safetyImportanceTag = "safety";
+
+/**
+ * How to choose the category, in the words the 2026-12-08 evaluation validated (two models agreed
+ * on 84% of 400 Memories, kappa 0.78), followed by the safety mark.
+ */
+export const knowledgeCategoryInstruction = `类别（共 5 类，键名用英文）。判断时只问一个问题：这条记忆主要告诉 agent 什么？安全相关、适用范围这类性质不单独成类，按主旨归入下面五类。
+
+- preference_constraint（要求与决定）：用户或团队定下的偏好、要求、决定和规矩：agent 应该或不许怎么做，产出应该是什么样。来源是人的意愿，换一个用户可能就不同；违反它是「没按用户要求办」，不是「技术上做错」。
+- architecture_contract（系统机制）：某个系统、代码、工具、API 或服务客观上怎么运作：设计和结构、行为规则、接口契约和参数含义、默认值、不变量。描述的是「它就是这样」，可以通过读代码或做实验核实。
+- workflow_environment_toolchain（操作与环境）：怎么做事、在哪做：完成某件事的步骤、命令组合、构建、测试、发布、评测流程和检查方法，以及这台机器或这个账号上的实际环境和配置（路径、端口、安装位置、运行着的服务）。
+- failure_recovery_hazard（坑与故障）：容易踩的坑、反直觉的行为、已知缺陷，故障的现象、原因、排查和恢复办法。重点是「不知道就会出错或误判」，或「出了这个问题该怎么办」。
+- durable_reference（资料与背景）：资料和信息在哪里、项目背景、组织与人、目标、术语和代号、版本或 tag 定位。提供上下文或指向信息来源，本身不是规则、机制或步骤。
+
+两类都沾边时，按这些规则判断：
+- 要求与决定 和 系统机制：来自人的意愿 → preference_constraint；软件本身的设计规则、协议、不变量，哪怕写成「必须」「应」→ architecture_contract。
+- 要求与决定 和 操作与环境：用户要求 agent 按某种方式做 → preference_constraint；从经验总结出的做法 → workflow_environment_toolchain。
+- 系统机制 和 坑与故障：描述系统行为，并且重点在会导致出错或误判 → failure_recovery_hazard；只是说明行为 → architecture_contract。
+- 系统机制 和 操作与环境：说明某个接口、命令、参数或配置项是什么、有什么效果 → architecture_contract；为完成一件事给出做法、流程，或者说明本机实际环境 → workflow_environment_toolchain。
+- 资料与背景：人名代号、版本定位、文档和资料在哪、项目背景，即使是用户手写的也归这里；只有在要求 agent 做或不做某事时才是 preference_constraint。
+
+另外判断 safety：主旨是保护机密或凭据、防止数据丢失、防止不可逆或破坏性的操作时填 true，其余填 false。只是顺带提到安全不算。`;

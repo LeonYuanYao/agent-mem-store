@@ -45,7 +45,7 @@ function scopeLabel(scope: MemoryScope): string {
   return scope.kind === "global" ? "global" : `project:${scope.projectId}`;
 }
 
-function rebound(representations: CanonicalMemory["representations"], revisionId: string): CanonicalMemory["representations"] {
+export function rebound(representations: CanonicalMemory["representations"], revisionId: string): CanonicalMemory["representations"] {
   return {
     ...(representations.identity === undefined ? {} : { identity: { ...representations.identity, sourceRevisionId: revisionId } }),
     compact: { ...representations.compact, sourceRevisionId: revisionId },
