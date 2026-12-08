@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -101,4 +101,32 @@ test("CLI rescope previews by default and moves a Memory to global scope on --ap
   await expect(runCli(["rescope", "M:1", "--scope", "global", "--apply", ...rootsArguments]))
     .resolves.toMatchObject({ result: { state: "rescoped", successor: { memoryRef: "M:2" } } });
   await expect(runCli(["rescope", "M:1", ...rootsArguments])).rejects.toThrow();
+});
+
+test("CLI recategorize previews by default, applies with --apply, and applies a plan file (ADR-0197)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memstore-cli-recategorize-"));
+  roots.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const vaultRoot = join(root, "vault");
+  await writeCanonicalMemory({ runtimeRoot, vaultRoot, actor: "agent", memory: makeCanonicalMemory({
+    memoryId: "msmem_123e4567-e89b-42d3-a456-426614179221", revisionId: "msrev_123e4567-e89b-42d3-a456-426614179222",
+    body: "setVideo clears unsaved caches; save first.", authority: "agent_derived", primaryCategory: "durable_reference", importanceTags: []
+  }) });
+  const rootsArguments = ["--runtime", runtimeRoot, "--vault", vaultRoot];
+  await expect(runCli(["recategorize", "M:1", "--category", "failure_recovery_hazard", ...rootsArguments]))
+    .resolves.toMatchObject({ command: "memory.recategorize", result: { dryRun: true, state: "preview", from: "durable_reference", to: "failure_recovery_hazard" } });
+  await expect(runCli(["recategorize", "M:1", "--category", "failure_recovery_hazard", "--safety", "true", "--apply", ...rootsArguments]))
+    .resolves.toMatchObject({ result: { state: "recategorized", safety: { to: true } } });
+  await expect(runCli(["recategorize", "M:1", "--category", "safety_data_integrity", ...rootsArguments])).rejects.toThrow();
+
+  const plan = join(root, "plan.json");
+  const current = await runCli(["recall", "show", "M:1", ...rootsArguments]);
+  const revisionId = JSON.stringify(current).match(/msrev_[0-9a-f-]{36}/u)?.[0] ?? "";
+  await writeFile(plan, JSON.stringify({ schemaVersion: 1, createdAt: "2026-12-08T10:00:00.000Z", includeHuman: false, unanswered: [], entries: [{
+    memoryId: "msmem_123e4567-e89b-42d3-a456-426614179221", memoryRef: "M:1", revisionId, authority: "agent_derived",
+    from: "failure_recovery_hazard", to: "architecture_contract", safety: false }] }));
+  await expect(runCli(["recategorize", "--plan", plan, ...rootsArguments]))
+    .resolves.toMatchObject({ command: "memory.recategorize.plan", result: { dryRun: true, counts: { would_change: 1 } } });
+  await expect(runCli(["recategorize", "--plan", plan, "--apply", ...rootsArguments]))
+    .resolves.toMatchObject({ result: { dryRun: false, counts: { recategorized: 1 } } });
 });

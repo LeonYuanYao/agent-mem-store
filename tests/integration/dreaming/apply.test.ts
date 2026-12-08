@@ -415,3 +415,48 @@ test("apply waits while the configuration is not current, and a later apply retr
   }
   expect((await applyCompletedRuns(request)).outcomes).toEqual([expect.objectContaining({ itemId: "msdi_wait", state: "written" })]);
 });
+
+test("dreaming files what it writes under the model's knowledge category, and a revision files it afresh (ADR-0197)", async () => {
+  const { runtimeRoot, vaultRoot, projectId } = await fixture();
+  const categorized: string[][] = [];
+  const base = fakeModel([]);
+  const model: DreamModel = {
+    ...base,
+    categorize(request) {
+      categorized.push(request.items.map((item) => item.text));
+      return Promise.resolve({ usage: { tokens: 3, seconds: 1 }, results: request.items.map((item) => ({
+        id: item.id,
+        category: item.text.includes("（更正）") ? "architecture_contract" as const : "failure_recovery_hazard" as const,
+        safety: item.text.includes("凭据")
+      })) });
+    }
+  };
+  const pitfall = "TTEH 的 `setVideo` 会清空未保存的凭据缓存，调用前先保存。";
+  await addRun(runtimeRoot, projectId, "msdream_00000021-0000-4000-8000-000000000021", "2026-10-16T19:00:00.000Z", [{ id: "msdi_pitfall", text: pitfall }]);
+  const request = { runtimeRoot, vaultRoot, now: "2026-10-17T00:00:00.000Z", model, timeZone: "Asia/Shanghai" };
+  // A preview decides nothing about categories and makes no category call.
+  await applyCompletedRuns({ ...request, preview: true, runId: "msdream_00000021-0000-4000-8000-000000000021" });
+  expect(categorized).toEqual([]);
+  const [first] = (await applyCompletedRuns({ ...request, preview: false, runId: "msdream_00000021-0000-4000-8000-000000000021" })).outcomes;
+  expect(first).toMatchObject({ state: "written" });
+  const written = (await readCanonicalMemory({ vaultRoot, runtimeRoot, memoryId: String(first?.memoryId) }))?.memory;
+  expect(written).toMatchObject({ primaryCategory: "failure_recovery_hazard", categoryTags: ["failure_recovery_hazard"], importanceTags: ["safety"] });
+  expect(categorized).toEqual([[pitfall]]);
+
+  const corrected = `${pitfall}（更正）只在 classic 预览路径成立。`;
+  await addRun(runtimeRoot, projectId, "msdream_00000022-0000-4000-8000-000000000022", "2026-10-18T19:00:00.000Z", [{ id: "msdi_corrected", text: corrected }]);
+  const [second] = (await applyCompletedRuns({ ...request, now: "2026-10-19T00:00:00.000Z", preview: false,
+    runId: "msdream_00000022-0000-4000-8000-000000000022" })).outcomes;
+  expect(second).toMatchObject({ state: "revised", memoryId: first?.memoryId });
+  const revised = (await readCanonicalMemory({ vaultRoot, runtimeRoot, memoryId: String(first?.memoryId) }))?.memory;
+  // Refiled under the new judgment; the safety mark someone set is kept.
+  expect(revised).toMatchObject({ primaryCategory: "architecture_contract", categoryTags: ["architecture_contract"], importanceTags: ["safety"] });
+
+  // A model without category judgments falls back to the claim-type mapping.
+  await addRun(runtimeRoot, projectId, "msdream_00000023-0000-4000-8000-000000000023", "2026-10-20T19:00:00.000Z",
+    [{ id: "msdi_plain", text: texts.globalTool, claimType: "workflow_process" }]);
+  const [third] = (await applyCompletedRuns({ ...request, model: base, now: "2026-10-21T00:00:00.000Z", preview: false,
+    runId: "msdream_00000023-0000-4000-8000-000000000023" })).outcomes;
+  expect((await readCanonicalMemory({ vaultRoot, runtimeRoot, memoryId: String(third?.memoryId) }))?.memory.primaryCategory)
+    .toBe("workflow_environment_toolchain");
+});

@@ -3,12 +3,12 @@ import { readFile } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 
 import { loadConfiguration } from "../configuration/index.js";
-import type { MemoryCategory } from "../memories/categories.js";
+import { safetyImportanceTag, type MemoryCategory } from "../memories/categories.js";
 import { dreamingPolicyVersion } from "../memories/origins.js";
 import { assessExactCompact } from "../memories/representations.js";
 import { readCanonicalMemory, SecretContentError, writeCanonicalMemory, type CanonicalMemory } from "../vault/index.js";
 import { hostImports } from "./imports.js";
-import type { DreamModel, ModelUsage, Reconciliation, Verdict } from "./model.js";
+import type { Categorization, DreamModel, ModelUsage, Reconciliation, Verdict } from "./model.js";
 
 /**
  * Apply mode (ADR-0148): inject-tier items become agent-derived canonical Memory
@@ -144,10 +144,11 @@ function provenanceFor(item: ApplyItem): string[] {
   ];
 }
 
-function newMemory(item: ApplyItem, now: string): CanonicalMemory {
+function newMemory(item: ApplyItem, now: string, categorization?: Categorization): CanonicalMemory {
   const memoryId = `msmem_${randomUUID()}`;
   const revisionId = `msrev_${randomUUID()}`;
-  const category = categoryFor(item.claimType);
+  // The model's knowledge category (ADR-0197); the claim-type mapping only when it gave none.
+  const category = categorization?.category ?? categoryFor(item.claimType);
   return {
     schemaVersion: 1,
     memoryId,
@@ -160,7 +161,7 @@ function newMemory(item: ApplyItem, now: string): CanonicalMemory {
     lifecycleDetails: {},
     primaryCategory: category,
     categoryTags: [category],
-    importanceTags: [],
+    importanceTags: categorization?.safety === true ? [safetyImportanceTag] : [],
     startup: "auto",
     applicability: { summary: item.verdict.subsystem ?? "", conditions: [] },
     validity: { state: "valid" },
@@ -225,11 +226,18 @@ async function revise(request: {
   });
 }
 
-function withStatement(memory: CanonicalMemory, item: ApplyItem, revisionId: string): CanonicalMemory {
+function withStatement(memory: CanonicalMemory, item: ApplyItem, revisionId: string, categorization?: Categorization): CanonicalMemory {
   // A revision without detail of its own keeps the detail the Memory already had.
   const body = bodyFor(item.text, item.detail === "" ? detailOf(memory) : item.detail);
   return {
     ...memory,
+    // The revised statement is filed afresh; without a judgment the Memory keeps its category.
+    ...(categorization === undefined ? {} : {
+      primaryCategory: categorization.category,
+      categoryTags: [categorization.category],
+      importanceTags: categorization.safety && !memory.importanceTags.includes(safetyImportanceTag)
+        ? [...memory.importanceTags, safetyImportanceTag] : memory.importanceTags
+    }),
     validity: { state: "valid" },
     applicability: { summary: item.verdict.subsystem ?? memory.applicability.summary, conditions: memory.applicability.conditions },
     semanticContract: { ...memory.semanticContract, claims: [item.text] },
@@ -331,8 +339,27 @@ export async function applyBatch(request: {
     decisions = new Map(reconciled.results.map((result) => [result.id, result]));
   }
 
+  // File every item that may be written under a knowledge category, in one call (ADR-0197).
+  const categories = new Map<string, Categorization>();
+  const toCategorize = request.preview ? [] : toReconcile.filter((item) => item.tier !== "suggest");
+  if (toCategorize.length > 0 && request.model.categorize !== undefined) {
+    const categorized = await request.model.categorize({ items: toCategorize.map((item, index) => ({
+      id: `K${String(index + 1)}`,
+      author: item.explicitUser ? "用户在会话里说的" : "agent 提炼",
+      scope: memoryScopeFor(item).kind === "global" ? "全局" : "项目",
+      text: item.detail === "" ? item.text : `${item.text}\n\n${item.detail}`.slice(0, 600)
+    })) });
+    usage = usage === undefined ? categorized.usage
+      : { tokens: usage.tokens + categorized.usage.tokens, seconds: usage.seconds + categorized.usage.seconds };
+    const byAlias = new Map(categorized.results.map((result) => [result.id, result]));
+    toCategorize.forEach((item, index) => {
+      const result = byAlias.get(`K${String(index + 1)}`);
+      if (result !== undefined) categories.set(item.itemId, result);
+    });
+  }
+
   const writeNew = async (item: ApplyItem, outcome: ApplyOutcome): Promise<ApplyOutcome> => {
-    const memory = newMemory(item, request.now);
+    const memory = newMemory(item, request.now, categories.get(item.itemId));
     try {
       await writeCanonicalMemory({ vaultRoot: request.vaultRoot, runtimeRoot: request.runtimeRoot, actor: "agent", memory });
       recordDreamMemory(database, item, memory.memoryId, request.now, true);
@@ -408,7 +435,7 @@ export async function applyBatch(request: {
           outcomes.set(item.itemId, outcome);
         } else if (outcome.state === "revised") {
           const text = mergedStatements.get(item.itemId) ?? item.text;
-          await revise({ ...request, memoryId, change: (memory, revisionId) => withStatement(memory, { ...item, text }, revisionId) });
+          await revise({ ...request, memoryId, change: (memory, revisionId) => withStatement(memory, { ...item, text }, revisionId, categories.get(item.itemId)) });
           revisedInBatch.add(memoryId);
           recordDreamMemory(database, item, memoryId, request.now, false);
           database.prepare("UPDATE dream_memories SET statement_key = ? WHERE memory_id = ?").run(statementKey(text), memoryId);

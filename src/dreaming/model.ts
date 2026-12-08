@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { codexSessionArguments } from "../luna/codex-sessions.js";
 import { lunaModelIdentity } from "../luna/model.js";
+import { knowledgeCategoryInstruction, knowledgeCategorySchema } from "../memories/categories.js";
 
 /**
  * Model calls for dreaming. All of them run the configured Codex model through
@@ -71,6 +72,23 @@ export const reconciliationSchema = z.object({
 });
 export type Reconciliation = z.infer<typeof reconciliationSchema>;
 const reconcileSchema = z.object({ results: z.array(reconciliationSchema) });
+
+/** The knowledge category of an item about to be written and whether it is safety-relevant (ADR-0197). */
+export const categorizationSchema = z.object({
+  id: z.string(),
+  category: knowledgeCategorySchema,
+  safety: z.boolean()
+});
+export type Categorization = z.infer<typeof categorizationSchema>;
+const categorizeSchema = z.object({ results: z.array(categorizationSchema) });
+
+/** What a category judgment is shown of one item: who stated it, where it applies, and the text. */
+export interface CategorizeItem {
+  readonly id: string;
+  readonly author: string;
+  readonly scope: string;
+  readonly text: string;
+}
 
 /** Whether a verifier rewrite still says what its original claim set out to say (ADR-0183). */
 export const refinementCheckSchema = z.object({
@@ -173,6 +191,11 @@ export interface DreamModel {
    */
   checkRefinements?(request: { readonly pairs: readonly { readonly id: string; readonly original: string; readonly refined: string }[] }):
     Promise<{ readonly results: RefinementCheck[]; readonly usage: ModelUsage }>;
+  /**
+   * The knowledge category of each item to be written (ADR-0197). Optional: without it, apply
+   * falls back to the category the claim type maps to.
+   */
+  categorize?(request: { readonly items: readonly CategorizeItem[] }): Promise<{ readonly results: Categorization[]; readonly usage: ModelUsage }>;
   /** Apply mode: compares new items with the closest existing Memory and earlier items of the batch. */
   reconcile(request: { readonly items: readonly ReconcileItem[] }): Promise<{ readonly results: Reconciliation[]; readonly usage: ModelUsage }>;
   /** Which Global rules hold in every session and which instruction files lack them (ADR-0181). */
@@ -381,6 +404,16 @@ ${previous === undefined ? "" : `\n=== 上一次的记录 ===\n${previous}\n`}
 === 会话内容 ===
 `;
 
+/** Files each item under one knowledge category, in the words the 2026-12-08 evaluation validated (ADR-0197). */
+const categorizePrompt = `你在给一个个人知识库里的记忆条目分类。每条记忆是 agent 以后工作时可能用到的一条知识，author 表示是用户亲手写的还是 agent 从会话里提炼的。按下面的类别定义，逐条独立判断，只根据条目本身，不查外部资料，不运行命令。输出覆盖全部条目，id 原样返回。
+
+${knowledgeCategoryInstruction}
+
+每条输出 id、category（上面五个键之一）和 safety（true 或 false）。
+
+条目（JSON）：
+`;
+
 // ------------------------------------------------------------------ Codex invocation
 
 export interface CodexDreamModelOptions {
@@ -541,6 +574,12 @@ export class CodexDreamModel implements DreamModel {
   public async appraise(request: { projectLabel: string; groups: readonly (readonly AppraiseItem[])[] }) {
     const groups = request.groups.map((items, index) => ({ group: `G${String(index + 1)}`, items }));
     const { output, usage } = await this.#invoke(appraisePrompt(request.projectLabel) + JSON.stringify(groups), appraiseSchema,
+      this.#options.extractEffort, false, true);
+    return { results: output.results, usage };
+  }
+
+  public async categorize(request: { items: readonly CategorizeItem[] }) {
+    const { output, usage } = await this.#invoke(categorizePrompt + JSON.stringify(request.items, null, 1), categorizeSchema,
       this.#options.extractEffort, false, true);
     return { results: output.results, usage };
   }

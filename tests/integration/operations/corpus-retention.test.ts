@@ -232,7 +232,7 @@ test("the Worker previews corpus pressure only when opted in and coalesces misse
   for (const memory of f.memories) expect((await readCanonicalMemory({ ...f, memoryId: memory.memoryId }))?.memory.lifecycle).toBe("active");
 });
 
-test.each(["pinned", "retainForever", "safety", "private"])("%s protection prevents capacity convergence without weakening the rule", async (protection) => {
+test.each(["pinned", "retainForever", "safety", "safetyTag", "private"])("%s protection prevents capacity convergence without weakening the rule", async (protection) => {
   const f = await fixture();
   for (const memory of f.memories.slice(0, 3)) {
     const current = await readCanonicalMemory({ ...f, memoryId: memory.memoryId });
@@ -242,6 +242,8 @@ test.each(["pinned", "retainForever", "safety", "private"])("%s protection preve
       ...current.memory, revisionId, predecessorRevisionId: current.memory.revisionId,
       lifecycleDetails: { pinned: protection === "pinned", retainForever: protection === "retainForever" },
       ...(protection === "safety" ? { primaryCategory: "safety_data_integrity", categoryTags: ["safety_data_integrity"] } : {}),
+      // The safety importance tag protects as the safety category did (ADR-0197).
+      ...(protection === "safetyTag" ? { importanceTags: ["safety"] } : {}),
       ...(protection === "private" ? { sensitivity: "private" } : {}),
       representations: {
         compact: { ...current.memory.representations.compact, sourceRevisionId: revisionId },

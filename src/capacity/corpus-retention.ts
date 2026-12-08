@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { loadRetentionAssessmentCache, matchRetentionAssessment } from "./retention-cache.js";
 import { retentionPriority } from "./retention-value.js";
+import { safetyImportanceTag } from "../memories/categories.js";
 import { basePriorityTier } from "../memories/priority.js";
 
 import { openRuntimeDatabase, openRuntimeDatabaseReadOnly } from "../runtime/database.js";
@@ -103,6 +104,7 @@ async function inventory(request: RetentionPaths & { readonly memoryId?: string 
   } finally {
     database.close();
   }
+  // The safety tag protects as the safety category did before categories were narrowed (ADR-0197).
   const risk = new Set(["safety_data_integrity", "failure_recovery_hazard", "preference_constraint"]);
   const result: InventoryMemory[] = [];
   const retentionCache = await loadRetentionAssessmentCache(request.runtimeRoot);
@@ -116,7 +118,8 @@ async function inventory(request: RetentionPaths & { readonly memoryId?: string 
       memoryId: memory.memoryId, revisionId: memory.revisionId, contentIdentity: row.content_identity,
       space: memory.scope.kind === "global" ? "global" : `project:${memory.scope.projectId}`,
       protected: protectedIds.has(memory.memoryId) || memory.lifecycleDetails.pinned === true ||
-        memory.lifecycleDetails.retainForever === true || memory.startup === "always" || risk.has(memory.primaryCategory) || memory.sensitivity !== "normal",
+        memory.lifecycleDetails.retainForever === true || memory.startup === "always" || risk.has(memory.primaryCategory) ||
+        memory.importanceTags.includes(safetyImportanceTag) || memory.sensitivity !== "normal",
       lastActivityAt: [memory.createdAt, memory.revisedAt, activity.get(memory.memoryId) ?? ""].sort().at(-1) ?? memory.revisedAt,
       priority: ({ critical: 3, strong: 2, normal: 1 })[basePriorityTier(memory)] * 100 + Math.min(memory.importanceTags.length, 5),
       retentionRank: ({ low: 0, normal: 1, high: 2 })[retentionPriority(matchRetentionAssessment(retentionCache, memory)?.assessment)]

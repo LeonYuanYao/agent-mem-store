@@ -8,6 +8,7 @@ import {
   loadConfiguration,
   type LoadedConfiguration
 } from "../configuration/index.js";
+import { safetyImportanceTag } from "../memories/categories.js";
 import { openRuntimeDatabase } from "../runtime/database.js";
 import { inspectStandaloneCanonicalFile } from "../vault/index.js";
 
@@ -305,7 +306,9 @@ async function loadWorkingSetMemories(request: {
       memory.startup === "always" ||
       candidate?.pinned === 1 ||
       openReviewIds.has(row.memory_id) ||
-      controlledRiskCategories.has(memory.primaryCategory);
+      controlledRiskCategories.has(memory.primaryCategory) ||
+      // The safety tag protects as the safety category did before categories were narrowed (ADR-0197).
+      memory.importanceTags.includes(safetyImportanceTag);
     const basePriorityTier = priorityByMemoryId.get(row.memory_id);
     const priority = basePriorityTier === "critical"
       ? 3

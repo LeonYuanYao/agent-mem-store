@@ -38,12 +38,26 @@ test("remember assert preview returns a stable envelope and performs zero mutati
       authority: "human_authored",
       scope: { kind: "global" },
       startup: "auto",
+      category: "durable_reference",
       would_create: ["canonical_memory"],
       warnings: []
     }
   });
   await expect(access(runtimeRoot)).rejects.toMatchObject({ code: "ENOENT" });
   await expect(access(vaultRoot)).rejects.toMatchObject({ code: "ENOENT" });
+
+  // The user files a rule under a knowledge category (ADR-0197); anything else is rejected.
+  const categorized = await execFileAsync("pnpm", [
+    "exec", "tsx", "src/cli/main.ts", "remember", "assert",
+    "--scope", "global", "--text", "Prefer pnpm for this workspace.", "--category", "preference_constraint",
+    "--preview", "--json", "--vault", vaultRoot, "--runtime", runtimeRoot
+  ], { cwd: process.cwd(), encoding: "utf8" });
+  expect(JSON.parse(categorized.stdout)).toMatchObject({ result: { category: "preference_constraint" } });
+  await expect(execFileAsync("pnpm", [
+    "exec", "tsx", "src/cli/main.ts", "remember", "assert",
+    "--scope", "global", "--text", "Prefer pnpm.", "--category", "safety_data_integrity",
+    "--preview", "--json", "--vault", vaultRoot, "--runtime", runtimeRoot
+  ], { cwd: process.cwd(), encoding: "utf8" })).rejects.toThrow();
 });
 
 test("remember extract rejects unsupported Codex selection identities explicitly", async () => {

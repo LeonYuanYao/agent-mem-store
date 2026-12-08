@@ -9,7 +9,7 @@ import { readDreamingConfiguration, resolveDreamingCodexHome, type DreamingConfi
 import { CodexDreamModel, type DreamModel } from "../dreaming/model.js";
 import { applyCompletedRuns, inspectDreams, renderDreamReports, rollbackDreamMemories, runNextDreamStep, startDreamRun } from "../dreaming/run.js";
 import { writeApplyNote } from "../dreaming/report.js";
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -22,6 +22,7 @@ import {
   successEnvelope
 } from "../contracts/envelope.js";
 import { initializeMemStore } from "../operations/initialize.js";
+import { knowledgeCategorySchema, type KnowledgeCategory } from "../memories/categories.js";
 import { formatMemoryReference } from "../memories/reference.js";
 import {
   inspectMemoryCapacity,
@@ -33,6 +34,13 @@ import { loadConfiguration } from "../configuration/index.js";
 import { previewCorpusRetention, applyCorpusRetention, parseCorpusRetentionPreview, inspectCorpusRetention, loadCorpusRetentionConfiguration } from "../capacity/corpus-retention.js";
 import { readSessionProjectRoute, setSessionProjectRoute } from "../projects/session-route.js";
 import { migrateSessionProject } from "../operations/session-migration.js";
+import {
+  applyCategoryPlan,
+  applyMemoryCategoryChange,
+  categoryPlanSchema,
+  classifyMemoryCategories,
+  previewMemoryCategoryChange
+} from "../operations/memory-category.js";
 import { applyMemoryScopeChange, previewMemoryScopeChange } from "../operations/memory-scope.js";
 import { loadArchiveRetentionMonths } from "../lifecycle/archive-retention.js";
 import { prepareShadowEmbedding } from "../operations/embedding-install.js";
@@ -231,6 +239,11 @@ function parseCommon(arguments_: readonly string[]) {
       "probe-event": { type: "string" },
       window: { type: "string" },
       reason: { type: "string" },
+      category: { type: "string" },
+      safety: { type: "string" },
+      plan: { type: "string" },
+      classify: { type: "boolean", default: false },
+      "include-human": { type: "boolean", default: false },
       target: { type: "string", multiple: true },
       "native-store": { type: "string", multiple: true },
       preview: { type: "boolean", default: false },
@@ -711,6 +724,65 @@ async function runOperations(arguments_: readonly string[]): Promise<{ command: 
     return {
       command: "memory.rescope",
       result: parsed.values.apply ? await applyMemoryScopeChange(request) : await previewMemoryScopeChange(request),
+      json: parsed.values.json
+    };
+  }
+  if (command === "recategorize") {
+    // Files Memory under one of the five knowledge categories on the user's request (ADR-0197); previews by default.
+    if (parsed.values.preview && parsed.values.apply) {
+      throw new MemStoreCommandError("memory_category_mode_conflict", "Use either --preview or --apply, not both. recategorize previews by default.");
+    }
+    if (parsed.values.classify) {
+      const configured = await configuredWorkerAdapters(location.runtimeRoot, { includeEmbedding: false });
+      try {
+        const factory = configured.adapters?.dreamModel;
+        if (factory === undefined) throw new MemStoreCommandError("dream_model_unavailable", "Dreaming model is unavailable.");
+        const model = factory(await readDreamingConfiguration(location.runtimeRoot));
+        const categorize = model.categorize?.bind(model);
+        if (categorize === undefined) throw new MemStoreCommandError("dream_model_unavailable", "The dreaming model cannot judge categories.");
+        const limit = parsed.values.limit === undefined ? undefined : z.coerce.number().int().positive().parse(parsed.values.limit);
+        const plan = await classifyMemoryCategories({
+          ...location, categorizer: { categorize }, includeHuman: parsed.values["include-human"], createdAt: now,
+          ...(limit === undefined ? {} : { limit }),
+          onBatch: (done, total) => process.stderr.write(`classified ${String(done)}/${String(total)}\n`)
+        });
+        const output = resolve(parsed.values.output ?? join(location.runtimeRoot, "state", `category-plan-${now.replaceAll(":", "").slice(0, 15)}.json`));
+        await writeFile(output, `${JSON.stringify(plan, null, 1)}\n`, { mode: 0o600 });
+        const changes = plan.entries.filter((entry) => entry.from !== entry.to || entry.safety).length;
+        const distribution: Record<string, number> = {};
+        for (const entry of plan.entries) distribution[entry.to] = (distribution[entry.to] ?? 0) + 1;
+        return {
+          command: "memory.recategorize.classify",
+          result: { dry_run: true, plan: output, memories: plan.entries.length, changes, unanswered: plan.unanswered.length, distribution,
+            next: `memstore recategorize --plan ${output} --apply` },
+          json: parsed.values.json
+        };
+      } finally {
+        await configured.dispose();
+      }
+    }
+    if (parsed.values.plan !== undefined) {
+      const plan = categoryPlanSchema.parse(JSON.parse(await readFile(resolve(parsed.values.plan), "utf8")));
+      const result = await applyCategoryPlan({ ...location, plan, apply: parsed.values.apply, changedAt: now });
+      return {
+        command: "memory.recategorize.plan",
+        result: { ...result, outcomes: result.outcomes.filter((outcome) => outcome.state !== "unchanged" && outcome.state !== "would_change") },
+        json: parsed.values.json
+      };
+    }
+    const memory = parsed.positionals[1];
+    if (memory === undefined || parsed.values.category === undefined) {
+      throw new MemStoreCommandError("invalid_arguments", "recategorize requires M:<number> and --category, --classify, or --plan FILE.");
+    }
+    const safety = safetyFlag(parsed.values.safety);
+    const request = {
+      ...location, memory, category: knowledgeCategory(parsed.values.category), changedAt: now,
+      ...(safety === undefined ? {} : { safety }),
+      ...(parsed.values["confirm-sensitive"] === undefined ? {} : { reviewedSensitiveValue: parsed.values["confirm-sensitive"] })
+    };
+    return {
+      command: "memory.recategorize",
+      result: parsed.values.apply ? await applyMemoryCategoryChange(request) : await previewMemoryCategoryChange(request),
       json: parsed.values.json
     };
   }
@@ -1586,6 +1658,20 @@ function scope(value: string | undefined): RememberScope {
   return z.enum(["project", "global"]).parse(value ?? "project");
 }
 
+function knowledgeCategory(value: string): KnowledgeCategory {
+  const parsed = knowledgeCategorySchema.safeParse(value);
+  if (!parsed.success) {
+    throw new MemStoreCommandError("invalid_arguments", `--category must be one of ${knowledgeCategorySchema.options.join(", ")}.`);
+  }
+  return parsed.data;
+}
+
+function safetyFlag(value: string | undefined): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (value !== "true" && value !== "false") throw new MemStoreCommandError("invalid_arguments", "--safety must be true or false.");
+  return value === "true";
+}
+
 function startup(value: string | undefined): StartupPolicy {
   return z.enum(["auto", "always", "never"]).parse(value ?? "auto");
 }
@@ -1605,6 +1691,7 @@ async function runRemember(arguments_: readonly string[]): Promise<unknown> {
       body: await assertionBody(parsed.values),
       scope: scope(parsed.values.scope),
       startup: startup(parsed.values.startup),
+      ...(parsed.values.category === undefined ? {} : { category: knowledgeCategory(parsed.values.category) }),
       preview: parsed.values.preview,
       assertedAt: new Date().toISOString()
     });
@@ -1677,13 +1764,18 @@ Setup:
 Everyday use:
   memstore status
   memstore doctor --deep
-  memstore remember assert --scope project|global --text TEXT
+  memstore remember assert --scope project|global --text TEXT [--category KEY]
   memstore remember doc --file DOC.md | --lark URL [--title TEXT] [--scope project|global]
   memstore recall search QUERY
   memstore recall show M:123 [--detail compact|standard|full]
   memstore recall provenance M:123 | related M:123 | sources M:123
   memstore archive M:123 [--reason TEXT] [--apply]
   memstore rescope M:123 --scope global|project [--project-id ID] [--reason TEXT] [--apply]
+  memstore recategorize M:123 --category KEY [--safety true|false] [--apply]
+  memstore recategorize --classify [--include-human] [--output PLAN.json]
+  memstore recategorize --plan PLAN.json [--apply]
+      KEY: preference_constraint | architecture_contract | workflow_environment_toolchain |
+           failure_recovery_hazard | durable_reference
   memstore restore M:123 [--apply]
   memstore purge-memory M:123 --backup PATH [--gate DIGEST --apply]
   memstore review generate --preview
@@ -1931,7 +2023,7 @@ async function run(arguments_: readonly string[]): Promise<void> {
     }
     return;
   }
-  if (["archive", "restore", "rescope", "purge-memory", "doctor", "vault", "worker", "dream", "instructions", "rules", "review", "runtime", "portability", "purge", "shadow", "category", "quality"].includes(command) ||
+  if (["archive", "restore", "rescope", "recategorize", "purge-memory", "doctor", "vault", "worker", "dream", "instructions", "rules", "review", "runtime", "portability", "purge", "shadow", "category", "quality"].includes(command) ||
       (command === "operation" && arguments_[1] === "retry")) {
     const output = await runOperations(arguments_);
     writeResult(output.command, output.result, output.json);

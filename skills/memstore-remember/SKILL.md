@@ -50,8 +50,18 @@ memstore rescope M:123 --scope project [--project-id msproj_...] --apply --json
 
 Prefer `--stdin` or `--file` for long or shell-sensitive assertion text.
 
+Give an assertion the knowledge category that fits what it mainly tells an agent (ADR-0197). Omitting `--category` files it under `durable_reference`:
+
+- `preference_constraint`: the user's preference, requirement, decision or rule (most “以后都…” statements);
+- `architecture_contract`: how a system, code, tool or API works;
+- `workflow_environment_toolchain`: how to do something (steps, commands), or how this machine is set up;
+- `failure_recovery_hazard`: a pitfall, a known defect, or how to diagnose and recover from a failure;
+- `durable_reference`: where material lives, project background, names and versions.
+
+To refile an existing Memory, use `memstore recategorize M:<n> --category <key>`; it previews by default and applies with `--apply`.
+
 ```text
-memstore remember assert --scope project --stdin --json
+memstore remember assert --scope project --category preference_constraint --stdin --json
 memstore remember extract --scope project --from current-turn --json
 memstore remember extract --scope global --from file:<path> --json
 ```
