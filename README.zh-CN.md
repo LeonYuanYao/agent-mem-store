@@ -190,6 +190,10 @@ memstore remember extract --from file:notes/incident.md           # 让 MemStore
   一轮对话或一个会话（`current-turn`、`current-session`）。dreaming 开启时，它会只针对这些内容跑一次
   dreaming，只有 apply 模式才写入记忆；否则排队交给 Luna 提炼。结果属于模型提炼，照常要过检查。
 - 默认作用域是项目。只有处处适用的知识才用 `--scope global`。
+- 每条记忆按它主要告诉 agent 什么，归入五类之一：`preference_constraint`（要求与决定）、`architecture_contract`
+  （系统机制）、`workflow_environment_toolchain`（操作与环境）、`failure_recovery_hazard`（坑与故障）、
+  `durable_reference`（资料与背景）。dreaming 用 judge 模型选；`assert` 可以用 `--category` 指定，不指定就是
+  `durable_reference`。标了 `safety` 的记忆保持最高优先级，也不会被自动归档。
 
 检索和阅读：
 
@@ -213,7 +217,7 @@ memstore recall sources M:9339        # dreaming 记忆来自哪段对话
 
 agent 本身照常读到你写的原文。
 
-### 归档、恢复、改作用域和删除
+### 归档、恢复、改作用域、改类别和删除
 
 这些命令默认只预览，加 `--apply` 才生效：
 
@@ -222,11 +226,14 @@ memstore archive M:123 --reason obsolete --apply
 memstore restore M:123 --apply
 memstore rescope M:123 --scope global --apply
 memstore rescope M:123 --scope project --project-id msproj_... --apply
+memstore recategorize M:123 --category failure_recovery_hazard --apply
 ```
 
 - 归档的记忆不再注入，过了保留期（默认 3 个月）会被清除。恢复后重新开始一个在用周期。
 - 修订不能改变作用域，所以 `rescope` 会在目标作用域新建一条记忆，正文、权威和 startup 设置都和原来一样，
   再把原记忆归档，并指向新的那条。
+- `recategorize` 用一个新修订把记忆改到另一类，正文不变。`--classify` 让 judge 模型给每条在用记忆提出类别，写成计划文件；
+  `--plan FILE --apply` 再按计划修改，计划生成后被改过的记忆会跳过。
 - 永久删除只能用命令行，见[维护](#维护)。
 
 MCP 客户端也能做归档、恢复和改作用域；不传 `apply` 就是预览。
@@ -239,7 +246,7 @@ MCP 客户端也能做归档、恢复和改作用域；不传 `apply` 就是预�
 - 记忆库可以筛选，每条记忆能看正文、修订历史、出处、注入记录和相似记忆；
 - 另有搜索、语义星图、项目、注入记录、dreaming 运行、待处理事项和系统状态。
 
-归档、恢复、改作用域、新建人工记忆，以及回应 dreaming 的各种建议，调用的都是和 CLI 相同的操作，
+归档、恢复、改作用域、改类别、新建人工记忆，以及回应 dreaming 的各种建议，调用的都是和 CLI 相同的操作，
 每一步生效前 dashboard 都会先给出预览。它没有永久删除功能。
 
 ```sh

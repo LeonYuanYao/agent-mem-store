@@ -16,7 +16,7 @@ Provides user-facing use cases shared by command and tool surfaces: setup, recal
 
 ## Flow and collaborators
 
-Start at the file matching the command. project.ts and session-migration.ts manage scope changes; portability.ts owns handoff/backup; quality.ts and knowledge-verification.ts expose quality workflows. rule-suggestions.ts accepts or dismisses the user's own rules that earlier runs put to the user (`memstore rules`, ADR-0191; new runs no longer do, ADR-0193); accepting goes through `remember assert`.
+Start at the file matching the command. project.ts and session-migration.ts manage scope changes; portability.ts owns handoff/backup; quality.ts and knowledge-verification.ts expose quality workflows. memory-category.ts files Memory under one of the five knowledge categories (`memstore recategorize`, ADR-0197): one Memory by reference, or a model classification of all active Memory of normal sensitivity into a plan file that is previewed and applied separately; like memory-scope.ts (rescope, ADR-0186) it acts on the user's request, so Human-authored Memory is revised with Human authority and its text kept. remember.ts takes the category of an assertion (`--category`, default `durable_reference`). rule-suggestions.ts accepts or dismisses the user's own rules that earlier runs put to the user (`memstore rules`, ADR-0191; new runs no longer do, ADR-0193); accepting goes through `remember assert`.
 
 Initialization writes `[adapters].subagents_enabled = false` in machine-local
 configuration. Older configurations receive the same default at Hook read time.

@@ -48,7 +48,7 @@ retrieval and working-set ranking do not consume this signal.
 
 Optional `active_limit` / `active_headroom` selects aggregate fixed capacity,
 counts Human entries, disables project corpus quotas and the cold cutoff, and
-preserves all hard protections. Canonical admission is enforced by
+preserves all hard protections (including Memory carrying the `safety` importance tag, ADR-0197). Canonical admission is enforced by
 `vault/active-capacity.ts`; the corpus module owns reversible reclamation only.
 Status includes all-Active counts, pending admissions and waiting Candidates.
 

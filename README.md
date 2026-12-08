@@ -234,6 +234,14 @@ memstore remember extract --from file:notes/incident.md           # let MemStore
   queues Luna extraction. The result is Agent-derived and still passes the usual checks.
 - Project is the default scope. Use `--scope global` only for knowledge that holds
   everywhere.
+- Every Memory sits in one of five categories, chosen for what it mainly tells an
+  agent: `preference_constraint` (requirements and decisions), `architecture_contract`
+  (how a system works), `workflow_environment_toolchain` (how to do something; how
+  this machine is set up), `failure_recovery_hazard` (pitfalls and recovery) and
+  `durable_reference` (where things are; background). Dreaming chooses one with the
+  judge model; `assert` takes `--category` and otherwise uses `durable_reference`.
+  Memory marked `safety` keeps the highest priority and is never archived
+  automatically.
 
 To search and read:
 
@@ -271,6 +279,7 @@ memstore archive M:123 --reason obsolete --apply
 memstore restore M:123 --apply
 memstore rescope M:123 --scope global --apply
 memstore rescope M:123 --scope project --project-id msproj_... --apply
+memstore recategorize M:123 --category failure_recovery_hazard --apply
 ```
 
 - Archived Memory is no longer injected and is purged after the retention period
@@ -278,6 +287,10 @@ memstore rescope M:123 --scope project --project-id msproj_... --apply
 - A revision cannot change scope, so `rescope` writes a new Memory in the target
   scope with the same text, authority and startup setting, and archives the old
   one with a pointer to it.
+- `recategorize` files a Memory under another category in a new revision; the text
+  is unchanged. `--classify` has the judge model propose a category for every active
+  Memory into a plan file, and `--plan FILE --apply` applies it, skipping Memory
+  revised since.
 - Permanent deletion is CLI-only and covered under [Maintenance](#maintenance).
 
 MCP clients get the same archive, restore and rescope operations; omitting `apply`
@@ -294,7 +307,7 @@ previews the change.
 - search, a semantic star map, Projects, injection receipts, dreaming runs,
   pending items and system health.
 
-Archive, restore, rescope, new Human-authored Memory and the answers to dreaming's
+Archive, restore, rescope, recategorize, new Human-authored Memory and the answers to dreaming's
 suggestions call the same operations as the CLI, and the dashboard shows a preview
 before each one applies. It cannot delete anything permanently.
 
