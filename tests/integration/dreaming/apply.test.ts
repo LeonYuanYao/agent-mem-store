@@ -460,3 +460,15 @@ test("dreaming files what it writes under the model's knowledge category, and a 
   expect((await readCanonicalMemory({ vaultRoot, runtimeRoot, memoryId: String(third?.memoryId) }))?.memory.primaryCategory)
     .toBe("workflow_environment_toolchain");
 });
+
+test("a failed category judgment leaves dreaming to the fallback category instead of holding up apply", async () => {
+  const { runtimeRoot, vaultRoot, projectId } = await fixture();
+  const model: DreamModel = { ...fakeModel([]), categorize: () => Promise.reject(new Error("network")) };
+  await addRun(runtimeRoot, projectId, "msdream_00000031-0000-4000-8000-000000000031", "2026-10-16T19:00:00.000Z",
+    [{ id: "msdi_fallback", text: texts.globalTool, claimType: "workflow_process" }]);
+  const [outcome] = (await applyCompletedRuns({ runtimeRoot, vaultRoot, now: "2026-10-17T00:00:00.000Z", model, timeZone: "Asia/Shanghai",
+    preview: false, runId: "msdream_00000031-0000-4000-8000-000000000031" })).outcomes;
+  expect(outcome).toMatchObject({ state: "written" });
+  expect((await readCanonicalMemory({ vaultRoot, runtimeRoot, memoryId: String(outcome?.memoryId) }))?.memory.primaryCategory)
+    .toBe("workflow_environment_toolchain");
+});

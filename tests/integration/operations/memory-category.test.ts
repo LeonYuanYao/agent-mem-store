@@ -10,6 +10,8 @@ import {
   previewMemoryCategoryChange,
   type MemoryCategorizer
 } from "../../../src/operations/memory-category.js";
+import { hasMemorySummary, storeMemorySummary } from "../../../src/quality/summaries.js";
+import { openRuntimeDatabase } from "../../../src/runtime/database.js";
 import { readCanonicalMemory, writeCanonicalMemory, type CanonicalMemory } from "../../../src/vault/index.js";
 import { makeCanonicalMemory } from "../../helpers/canonical-memory.js";
 
@@ -134,4 +136,55 @@ test("classification plans skip private and, unless asked, Human-authored Memory
   await expect(applyCategoryPlan({ ...f, plan: keep, apply: true, changedAt: "2026-12-08T12:00:00.000Z" }))
     .resolves.toMatchObject({ counts: { unchanged: 1 } });
   expect((await f.read(ids.agent))?.importanceTags).toEqual(["safety"]);
+});
+
+test("refiling keeps what the text earned: its summary, its revision time, and a legacy safety mark (ADR-0197)", async () => {
+  const f = await fixture();
+  const before = await f.read(ids.human);
+  // A long Human-authored Memory is injected through a summary keyed by its revision.
+  const database = await openRuntimeDatabase(f.runtimeRoot);
+  try {
+    storeMemorySummary(database, { memoryId: ids.human, revisionId: before?.revisionId ?? "", summary: "提 MR 用 Bits。", renderedTokenCount: 8,
+      generatorIdentity: "test", validationReasonCode: "exact", now: "2026-12-08T09:00:00.000Z" });
+  } finally {
+    database.close();
+  }
+  const result = await applyMemoryCategoryChange({ ...f, memory: ids.human, category: "preference_constraint", changedAt: "2026-12-08T10:00:00.000Z" });
+  const after = await f.read(ids.human);
+  const check = await openRuntimeDatabase(f.runtimeRoot);
+  try {
+    expect(hasMemorySummary(check, ids.human, result.revisionId ?? "")).toBe(true);
+  } finally {
+    check.close();
+  }
+  // Filing is not new knowledge: the revision time moves by one millisecond only.
+  expect(Date.parse(after?.revisedAt ?? "") - Date.parse(before?.revisedAt ?? "")).toBe(1);
+
+  // A Memory filed under the older safety category keeps its safety status as the tag.
+  await writeCanonicalMemory({ ...f, actor: "agent", memory: makeCanonicalMemory({
+    memoryId: "msmem_123e4567-e89b-42d3-a456-426614179405", revisionId: "msrev_123e4567-e89b-42d3-a456-426614179415", authority: "agent_derived",
+    primaryCategory: "safety_data_integrity", importanceTags: [], body: "Never print private key files."
+  }) });
+  await expect(previewMemoryCategoryChange({ ...f, memory: "msmem_123e4567-e89b-42d3-a456-426614179405", category: "preference_constraint",
+    changedAt: "2026-12-08T10:00:00.000Z" })).resolves.toMatchObject({ safety: { from: true, to: true } });
+  await applyMemoryCategoryChange({ ...f, memory: "msmem_123e4567-e89b-42d3-a456-426614179405", category: "preference_constraint",
+    changedAt: "2026-12-08T10:00:00.000Z" });
+  expect((await f.read("msmem_123e4567-e89b-42d3-a456-426614179405"))?.importanceTags).toEqual(["safety"]);
+});
+
+test("a classification call that fails is tried again, and a batch that fails twice is left unanswered", async () => {
+  const f = await fixture();
+  let calls = 0;
+  const flaky: MemoryCategorizer = {
+    categorize: (request) => {
+      calls += 1;
+      if (calls === 1) return Promise.reject(new Error("network"));
+      return Promise.resolve({ results: request.items.map((item) => ({ id: item.id, category: "architecture_contract" as const, safety: false })) });
+    }
+  };
+  const recovered = await classifyMemoryCategories({ ...f, categorizer: flaky, includeHuman: false, createdAt: "2026-12-08T10:00:00.000Z" });
+  expect(recovered.entries.map((entry) => entry.to)).toEqual(["architecture_contract"]);
+  const broken: MemoryCategorizer = { categorize: () => Promise.reject(new Error("down")) };
+  const unanswered = await classifyMemoryCategories({ ...f, categorizer: broken, includeHuman: true, createdAt: "2026-12-08T10:00:00.000Z" });
+  expect(unanswered).toMatchObject({ entries: [], unanswered: ["M:1", "M:2"] });
 });

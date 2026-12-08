@@ -343,15 +343,18 @@ export async function applyBatch(request: {
   const categories = new Map<string, Categorization>();
   const toCategorize = request.preview ? [] : toReconcile.filter((item) => item.tier !== "suggest");
   if (toCategorize.length > 0 && request.model.categorize !== undefined) {
+    // A failed judgment leaves the batch to the fallback categories rather than holding up apply.
     const categorized = await request.model.categorize({ items: toCategorize.map((item, index) => ({
       id: `K${String(index + 1)}`,
       author: item.explicitUser ? "用户在会话里说的" : "agent 提炼",
       scope: memoryScopeFor(item).kind === "global" ? "全局" : "项目",
       text: item.detail === "" ? item.text : `${item.text}\n\n${item.detail}`.slice(0, 600)
-    })) });
-    usage = usage === undefined ? categorized.usage
-      : { tokens: usage.tokens + categorized.usage.tokens, seconds: usage.seconds + categorized.usage.seconds };
-    const byAlias = new Map(categorized.results.map((result) => [result.id, result]));
+    })) }).catch(() => undefined);
+    if (categorized !== undefined) {
+      usage = usage === undefined ? categorized.usage
+        : { tokens: usage.tokens + categorized.usage.tokens, seconds: usage.seconds + categorized.usage.seconds };
+    }
+    const byAlias = new Map((categorized?.results ?? []).map((result) => [result.id, result]));
     toCategorize.forEach((item, index) => {
       const result = byAlias.get(`K${String(index + 1)}`);
       if (result !== undefined) categories.set(item.itemId, result);

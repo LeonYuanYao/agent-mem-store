@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { knowledgeCategorySchema, safetyImportanceTag, type KnowledgeCategory } from "../memories/categories.js";
 import { formatMemoryReference, resolveMemoryReference } from "../memories/reference.js";
+import { hasMemorySummary, storeMemorySummary } from "../quality/summaries.js";
 import { openRuntimeDatabase } from "../runtime/database.js";
 import { readCanonicalMemory, writeCanonicalMemory, type CanonicalMemory } from "../vault/index.js";
 import { rebound } from "./memory-scope.js";
@@ -40,13 +41,18 @@ export interface MemoryCategoryChangeResult {
   readonly revisionId?: string;
 }
 
+/** Safety-relevant: the `safety` tag, or the older `safety_data_integrity` category it replaces. */
 function hasSafety(memory: CanonicalMemory): boolean {
+  return memory.importanceTags.includes(safetyImportanceTag) || memory.primaryCategory === "safety_data_integrity";
+}
+
+function hasSafetyTag(memory: CanonicalMemory): boolean {
   return memory.importanceTags.includes(safetyImportanceTag);
 }
 
 function changed(memory: CanonicalMemory, category: KnowledgeCategory, safety: boolean): boolean {
   return memory.primaryCategory !== category || memory.categoryTags.length !== 1 || memory.categoryTags[0] !== category ||
-    hasSafety(memory) !== safety;
+    hasSafetyTag(memory) !== safety;
 }
 
 async function prepare(request: MemoryCategoryChangeRequest) {
@@ -86,6 +92,9 @@ export async function applyMemoryCategoryChange(
   if (!changed(memory, prepared.category, prepared.safety)) return resultOf(prepared, "unchanged", false);
   const revisionId = `msrev_${randomUUID()}`;
   const importanceTags = memory.importanceTags.filter((tag) => tag !== safetyImportanceTag);
+  // Filing is not new knowledge: the revision keeps the knowledge's revision time, one millisecond
+  // later so it still orders after its predecessor, and capacity sees no fresh activity.
+  const revisedAt = new Date(Date.parse(memory.revisedAt) + 1).toISOString();
   const written = await writeCanonicalMemory({
     runtimeRoot: request.runtimeRoot, vaultRoot: request.vaultRoot,
     actor: memory.authority === "human_authored" ? "human" : "agent",
@@ -95,14 +104,35 @@ export async function applyMemoryCategoryChange(
       ...memory,
       revisionId,
       predecessorRevisionId: memory.revisionId,
-      revisedAt: request.changedAt,
+      revisedAt,
       primaryCategory: prepared.category,
       categoryTags: [prepared.category],
       importanceTags: prepared.safety ? [...importanceTags, safetyImportanceTag] : importanceTags,
       representations: rebound(memory.representations, revisionId)
     }
   });
+  await carrySummaryForward(request.runtimeRoot, memory.memoryId, memory.revisionId, written.revisionId, request.changedAt);
   return resultOf(prepared, "recategorized", false, written.revisionId);
+}
+
+/**
+ * A Human-authored Memory too long to inject is injected through its validated summary, which is
+ * keyed by revision (ADR-0155). The text is unchanged, so the summary still holds for the new one.
+ */
+async function carrySummaryForward(runtimeRoot: string, memoryId: string, from: string, to: string, now: string): Promise<void> {
+  const database = await openRuntimeDatabase(runtimeRoot);
+  try {
+    const row = database.prepare(
+      "SELECT summary, rendered_token_count, generator_identity, validation_reason_code FROM memory_summaries WHERE memory_id = ? AND revision_id = ?"
+    ).get(memoryId, from);
+    if (row === undefined || hasMemorySummary(database, memoryId, to)) return;
+    storeMemorySummary(database, {
+      memoryId, revisionId: to, summary: String(row.summary), renderedTokenCount: Number(row.rendered_token_count),
+      generatorIdentity: String(row.generator_identity), validationReasonCode: String(row.validation_reason_code), now
+    });
+  } finally {
+    database.close();
+  }
 }
 
 export class MemoryCategoryStaleError extends Error {
@@ -187,14 +217,15 @@ export async function classifyMemoryCategories(request: {
   for (let start = 0; start < memories.length; start += batchSize) {
     const batch = memories.slice(start, start + batchSize);
     const aliases = new Map(batch.map((entry, index) => [`C${String(index + 1)}`, entry.memory]));
-    const { results } = await request.categorizer.categorize({
-      items: batch.map((entry, index) => ({
-        id: `C${String(index + 1)}`,
-        author: entry.memory.authority === "human_authored" ? "用户手写" : "agent 提炼",
-        scope: entry.scope,
-        text: classifierText(entry.memory)
-      }))
-    });
+    const items = batch.map((entry, index) => ({
+      id: `C${String(index + 1)}`,
+      author: entry.memory.authority === "human_authored" ? "用户手写" : "agent 提炼",
+      scope: entry.scope,
+      text: classifierText(entry.memory)
+    }));
+    // A failed call is tried once more; a batch that fails twice is left unanswered, not the whole plan.
+    const results = await request.categorizer.categorize({ items }).catch(() => request.categorizer.categorize({ items }))
+      .then((answer) => answer.results, () => []);
     const answers = new Map(results.map((result) => [result.id, result]));
     for (const [alias, memory] of aliases) {
       const answer = answers.get(alias);
