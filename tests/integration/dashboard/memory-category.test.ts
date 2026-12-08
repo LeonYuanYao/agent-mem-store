@@ -6,7 +6,6 @@ import {
   callDashboard,
   createDashboardFixture,
   fixtureMemories,
-  fixtureNow,
   fixtureProjects,
   startFixtureDashboard,
   type DashboardFixture
@@ -93,9 +92,10 @@ describe("dashboard memory category", () => {
     expect(after).toMatchObject({
       id: before.id, label: "M:3", lifecycle: "active", authority: "agent_derived", origin: before.origin,
       scope: before.scope, body: fixtureMemories[2]?.body, title: before.title,
-      category: "failure_recovery_hazard", categories: ["failure_recovery_hazard"], revisionId: applied.revisionId,
-      revisedAt: fixtureNow
+      category: "failure_recovery_hazard", categories: ["failure_recovery_hazard"], revisionId: applied.revisionId
     });
+    // Filing is not new knowledge: the revision keeps the knowledge's revision time, one millisecond later.
+    expect(Date.parse(after.revisedAt) - Date.parse(before.revisedAt)).toBe(1);
     expect(after.importance).not.toContain("safety");
     expect(after.revisions).toHaveLength(2);
     expect(after.revisions[0]).toMatchObject({ revisionId: applied.revisionId, current: true });
@@ -115,12 +115,13 @@ describe("dashboard memory category", () => {
 
     const preview = await recategorize(server, "M:5", { category: "preference_constraint", safety: true, apply: false });
     expect(preview).toMatchObject({
-      state: "preview", from: "safety_data_integrity", to: "preference_constraint", safety: { from: false, to: true }, label: "M:5"
+      // The older safety category counts as the safety mark.
+      state: "preview", from: "safety_data_integrity", to: "preference_constraint", safety: { from: true, to: true }, label: "M:5"
     });
     expect((await detail(server, "M:5")).category).toBe("safety_data_integrity");
 
     const applied = await recategorize(server, "M:5", { category: "preference_constraint", safety: true, apply: true });
-    expect(applied).toMatchObject({ state: "recategorized", safety: { from: false, to: true } });
+    expect(applied).toMatchObject({ state: "recategorized", safety: { from: true, to: true } });
     const after = await detail(server, "M:5");
     expect(after).toMatchObject({
       id: before.id, authority: "human_authored", origin: before.origin, scope: { kind: "global" }, lifecycle: "active",
