@@ -63,6 +63,12 @@ check without one shows its name, so add a label with each new check.
 - `POST /api/memories` (新建记忆) takes an optional `category`, one of the five; omitted, the operation files the
   assertion under `durable_reference`. The page preselects 要求与决定, since most hand-written notes are rules.
   The detail page's 「改类别」 action previews the change (from → to, safety mark) before applying it.
+- `GET /api/dreams/recent?hours=` feeds the overview's 「最近整理」, the dashboard's form of `memstore dream digest`
+  ([dreaming/digest.ts](../dreaming/digest.ts)): runs completed in the last `hours` (1–168; default 24, or 72 on a local
+  Monday) and the Memories their applied items wrote, revised or flagged `review_due`, newest run first. A Memory several
+  runs touched is listed once, under the first of written, revised, review_due; `observed` is only a count. The result
+  also lists failed runs updated in the window and every unfinished run. Keep the route ahead of `/api/dreams/:id`, which
+  would otherwise read "recent" as a run ID. Read-only, like the digest.
 - Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`. The receipt list shows a read as the Memory's reference and its body on one line (`readMemory`), never a private Memory's text.
 
 ## State and side effects

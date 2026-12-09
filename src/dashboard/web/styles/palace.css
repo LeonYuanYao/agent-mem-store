@@ -79,6 +79,17 @@
 .palace-overview { gap: 16px; }
 .palace-figures { padding: 2px 2px 4px; }
 .palace-dream__sentence { font-size: var(--step-1); color: var(--ink); }
+
+/* 最近整理: the recent dreaming changes, grouped like the chat digest. */
+.recent__summary { padding: 6px 18px 16px; }
+.recent__runs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; font-size: var(--step--1); }
+.recent__runs dt { color: var(--ink-3); white-space: nowrap; }
+.recent__runs dd { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.recent__problem { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.recent__group { border-top: 1px solid var(--line); }
+.recent__group-title { display: flex; align-items: baseline; gap: 8px; padding: 12px 18px 2px; font: 600 var(--step-0)/1.3 var(--font-display); }
+.recent__group-count { color: var(--ink-3); font: 500 var(--step--1)/1 var(--font-ui); font-variant-numeric: tabular-nums; }
+.recent__more { padding: 6px 18px 12px; border-top: 1px solid var(--line); }
 .floorplan__columns rect { fill: var(--wall); }
 
 /* ---------- Palace map page ---------- */

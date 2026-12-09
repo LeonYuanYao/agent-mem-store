@@ -422,7 +422,105 @@ async function runDetail(runId: string, context: DashboardContext): Promise<unkn
   };
 }
 
+// ---------- Recent changes: the overview's 「最近整理」 ----------
+
+/** Hours `GET /api/dreams/recent` covers when none are asked for: on a local Monday the weekend too, like the chat digest. */
+export function defaultRecentHours(now: string): number {
+  return new Date(now).getDay() === 1 ? 72 : 24;
+}
+
+const recentMaximumHours = 168;
+/** The digest's lists in its order. A Memory changed by several runs is listed once, under the first that applies. */
+const recentGroups = ["written", "revised", "review_due"] as const;
+type RecentGroup = (typeof recentGroups)[number];
+
+function isRecentGroup(state: string): state is RecentGroup {
+  return (recentGroups as readonly string[]).includes(state);
+}
+
+interface RecentRows {
+  readonly runs: readonly RunRow[];
+  readonly counts: MemoryCounts;
+  /** Applied items of the runs completed in the window, newest run first. */
+  readonly items: readonly { readonly state: string; readonly memoryId: string }[];
+}
+
+function readRecent(database: DatabaseSync, since: string): RecentRows {
+  // Finished runs count by completion, as in `memstore dream digest`; failed runs by their last
+  // update; unfinished runs whatever their age, so a stuck run stays in sight.
+  const runs = database.prepare(
+    `SELECT ${runColumns} FROM dream_runs
+     WHERE (completed_at IS NOT NULL AND completed_at >= ?) OR (stage = 'failed' AND updated_at >= ?)
+        OR stage NOT IN ('completed', 'failed')
+     ORDER BY COALESCE(completed_at, updated_at) DESC, run_id DESC`
+  ).all(since, since).map(runRow);
+  const itemsOf = database.prepare(
+    `SELECT apply_state, apply_memory_id FROM dream_items
+     WHERE run_id = ? AND apply_state IN ('written', 'revised', 'observed', 'review_due') AND apply_memory_id IS NOT NULL
+     ORDER BY rowid`
+  );
+  const items = runs
+    .filter((run) => run.completedAt !== null && run.completedAt >= since)
+    .flatMap((run) => itemsOf.all(run.runId).map((row) => ({ state: text(row.apply_state), memoryId: text(row.apply_memory_id) })));
+  return { runs, counts: memoryCounts(database), items };
+}
+
+async function recentDreaming(request: Parameters<Route["handler"]>[0], context: DashboardContext): Promise<unknown> {
+  const now = context.now();
+  const defaultHours = defaultRecentHours(now);
+  const hours = queryInteger(request.query, "hours", { min: 1, max: recentMaximumHours, fallback: defaultHours });
+  const since = new Date(Date.parse(now) - hours * 3_600_000).toISOString();
+  const [rows, records, lookups] = await Promise.all([
+    context.read((database) => readRecent(database, since)),
+    context.store.all(),
+    summaryLookups(context)
+  ]);
+  const groupOf = new Map<string, RecentGroup>();
+  const observed = new Set<string>();
+  for (const item of rows.items) {
+    if (!isRecentGroup(item.state)) {
+      observed.add(item.memoryId);
+      continue;
+    }
+    const current = groupOf.get(item.memoryId);
+    if (current === undefined || recentGroups.indexOf(item.state) < recentGroups.indexOf(current)) groupOf.set(item.memoryId, item.state);
+  }
+  for (const memoryId of groupOf.keys()) observed.delete(memoryId);
+  const byId = new Map<string, MemoryRecord>(records.map((record) => [record.id, record]));
+  const memories: Record<RecentGroup, MemorySummary[]> = { written: [], revised: [], review_due: [] };
+  const missing: string[] = [];
+  for (const [memoryId, group] of groupOf) {
+    const record = byId.get(memoryId);
+    if (record === undefined) missing.push(memoryId);
+    else memories[group].push(memorySummary(record, lookups));
+  }
+  return {
+    hours,
+    defaultHours,
+    since,
+    until: now,
+    counts: {
+      written: memories.written.length,
+      revised: memories.revised.length,
+      reviewDue: memories.review_due.length,
+      observed: observed.size
+    },
+    memories: { written: memories.written, revised: memories.revised, reviewDue: memories.review_due },
+    /** IDs the window's runs changed that are no longer catalogued (purged). */
+    missing,
+    /** Runs completed or failed in the window, and every unfinished run; newest first. */
+    runs: rows.runs.map((run) => runSummary(run, rows.counts, lookups.projects))
+  };
+}
+
 export const routes: readonly Route[] = [
+  {
+    // Before `/api/dreams/:id`, which would otherwise take "recent" as a run ID.
+    method: "GET",
+    pattern: "/api/dreams/recent",
+    name: "dreams.recent",
+    handler: (request, context) => recentDreaming(request, context)
+  },
   {
     method: "GET",
     pattern: "/api/dreams",

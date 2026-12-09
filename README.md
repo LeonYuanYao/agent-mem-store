@@ -301,7 +301,8 @@ previews the change.
 记忆宫殿·Dashboard is a local web UI over the same data:
 
 - an overview with the palace floor plan: one hall per Project, one tile per
-  Memory, colored by category;
+  Memory, colored by category; and what dreaming wrote, revised or flagged for
+  review lately, across Projects, like the chat digest;
 - the Memory library with filters, and each Memory's body, revisions, provenance,
   injection history and similar Memory;
 - search, a semantic star map, Projects, injection receipts, dreaming runs,

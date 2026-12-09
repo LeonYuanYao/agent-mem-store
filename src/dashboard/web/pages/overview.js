@@ -1,10 +1,11 @@
 // 总览: the palace at a glance — the floor plan as the hero, then a few quiet figures and charts.
 
-import { h } from "../lib/dom.js";
+import { h, mount } from "../lib/dom.js";
 import { bars, hbars, legend } from "../lib/charts.js";
 import { floorplan, floorplanCategories } from "../lib/floorplan.js";
-import { CATEGORY_LABELS, ago, categoryColor, dateTime, label, num, pct, shortDate } from "../lib/format.js";
-import { empty, figures, load, memoryList, panel } from "../lib/ui.js";
+import { CATEGORY_LABELS, DREAM_STAGE_LABELS, ago, categoryColor, dateTime, label, num, pct, shortDate } from "../lib/format.js";
+import { button, chip, empty, figures, load, memoryList, panel, segmented } from "../lib/ui.js";
+import { dreamErrorLabel, nightLabel } from "./dreams.js";
 
 const HERO_HEIGHT = (width) => Math.round(Math.min(340, Math.max(300, width * 0.27)));
 
@@ -163,6 +164,126 @@ function dreamingPanel(app, dreaming) {
   });
 }
 
+// ---------- 最近整理: what dreaming changed lately, the dashboard's form of the chat digest ----------
+
+const RECENT_WINDOWS = [
+  { value: 24, label: "24 小时" },
+  { value: 72, label: "3 天" },
+  { value: 168, label: "7 天" }
+];
+/** Rows a group shows before 「再显示」. */
+const RECENT_PREVIEW = 6;
+
+function windowLabel(hours) {
+  return hours > 24 && hours % 24 === 0 ? `${hours / 24} 天` : `${hours} 小时`;
+}
+
+function runLink(app, run, text) {
+  const counts = run.stage === "completed" ? `新写入 ${num(run.created)} 条，修订 ${num(run.updated)} 条` : null;
+  return h("a", {
+    href: app.href(`/dream/${encodeURIComponent(run.runId)}`),
+    title: [run.requested ? "手动请求的运行" : null, counts, "点开看详情和撤销命令"].filter(Boolean).join("；")
+  }, text ?? run.projectName);
+}
+
+/** Completed runs by night, newest first: "12/9 夜: AgentScratchpad, tteh_monorepo". */
+function runNights(app, runs) {
+  const nights = new Map();
+  for (const run of runs) {
+    const list = nights.get(run.night) ?? [];
+    list.push(run);
+    nights.set(run.night, list);
+  }
+  return h("dl", { class: "recent__runs" }, [...nights].flatMap(([night, list]) => [
+    h("dt", null, nightLabel(night)),
+    h("dd", null, list.map((run) => runLink(app, run, run.requested ? `${run.projectName}（手动）` : run.projectName)))
+  ]));
+}
+
+function runProblems(app, runs, chipNode, describe) {
+  if (!runs.length) return null;
+  return h("p", { class: "recent__problem small" }, chipNode,
+    runs.map((run) => h("span", null, runLink(app, run), `（${describe(run)}）`)));
+}
+
+function recentGroup(title, hint, memories) {
+  if (!memories.length) return null;
+  const list = h("div");
+  const show = (all) => {
+    const shown = all ? memories : memories.slice(0, RECENT_PREVIEW);
+    const rest = memories.length - shown.length;
+    mount(list, memoryList(shown),
+      rest > 0 ? h("div", { class: "recent__more" }, button(`再显示 ${num(rest)} 条`, () => show(true), { small: true, variant: "ghost" })) : null);
+  };
+  show(false);
+  return h("section", { class: "recent__group" },
+    h("h3", { class: "recent__group-title" }, title,
+      h("span", { class: "recent__group-count" }, num(memories.length)),
+      hint ? h("span", { class: "panel__hint" }, hint) : null),
+    list);
+}
+
+function recentBody(app, recent, inbox) {
+  const { counts, memories, runs } = recent;
+  const span = `最近 ${windowLabel(recent.hours)}`;
+  const completed = runs.filter((run) => run.stage === "completed");
+  const failed = runs.filter((run) => run.stage === "failed");
+  const running = runs.filter((run) => run.stage !== "completed" && run.stage !== "failed");
+  const pending = inbox?.total ?? 0;
+  const problems = [
+    runProblems(app, failed, chip("失败", "bad"), (run) => dreamErrorLabel(run.error) ?? "原因未记录"),
+    runProblems(app, running, chip("进行中", "warn"), (run) => `${label(DREAM_STAGE_LABELS, run.stage)}，${ago(run.updatedAt)}更新`)
+  ];
+  if (!completed.length) {
+    return h("div", { class: "recent__summary stack" },
+      empty(`${span}没有完成的 Dreaming`, "Dreaming 每晚整理一次当天的会话；换成更长的时间范围看看。"),
+      problems);
+  }
+  const changed = counts.written + counts.revised + counts.reviewDue;
+  const summary = h("div", { class: "recent__summary stack" },
+    figures([
+      { value: num(counts.written), label: "条新写入" },
+      { value: num(counts.revised), label: "条修订" },
+      { value: num(counts.reviewDue), label: "条被质疑、待复核" },
+      { value: num(counts.observed), label: "条判为已知", title: "整理时又看到、早已记下的，没有改动" },
+      inbox ? { value: num(pending), label: "项待处理", href: app.href("/inbox") } : null
+    ].filter(Boolean)),
+    runNights(app, completed),
+    problems,
+    h("p", { class: "muted small" }, changed
+      ? "撤销一条：点开记忆归档；撤销整次运行：点上面的项目名，到运行详情复制命令。"
+      : `${span}的 ${num(completed.length)} 次整理没有新写入或修订。`),
+    recent.missing.length ? h("p", { class: "muted small" }, `另有 ${num(recent.missing.length)} 条改动过的记忆已被清除。`) : null);
+  return [
+    summary,
+    recentGroup("新写入", null, memories.written),
+    recentGroup("修订", null, memories.revised),
+    recentGroup("被质疑、待复核", "新的会话和这条记忆矛盾，点开确认它是否还成立", memories.reviewDue)
+  ];
+}
+
+/** The 「最近整理」 panel; the window switch reloads only this panel. */
+function recentPanel(app) {
+  const tools = h("div", { class: "row" });
+  const body = h("div");
+  const show = (hours) => load(body, () => Promise.all([
+    app.api.get("/api/dreams/recent", { hours }),
+    app.api.get("/api/inbox/summary").catch(() => null)
+  ]), ([recent, inbox]) => {
+    mount(tools, segmented(RECENT_WINDOWS, recent.hours, (value) => { void show(value); }, "统计范围"));
+    return recentBody(app, recent, inbox);
+  });
+  const element = panel({
+    title: "最近整理",
+    hint: "Dreaming 新写入和修订的记忆",
+    tools: [tools, h("a", { class: "small", href: app.href("/dreams") }, "全部运行")],
+    body,
+    flush: true,
+    className: "recent"
+  });
+  return { element, ready: show(undefined) };
+}
+
 function listPanel(title, hint, memories, options) {
   return panel({ title, hint, flush: true, body: memoryList(memories, options) });
 }
@@ -170,12 +291,14 @@ function listPanel(title, hint, memories, options) {
 export default async function render({ root, app }) {
   app.setTitle("总览", "");
   const heroHost = h("div");
+  const recent = recentPanel(app);
   const restHost = h("div", { class: "stack palace-overview" });
   root.append(heroHost, restHost);
 
   const heroLoad = load(heroHost, () => app.api.get("/api/map/floorplan"), (result) => hero(app, result));
   const restLoad = load(restHost, () => app.api.get("/api/overview"), (overview) => [
     figureRow(app, overview),
+    recent.element,
     h("div", { class: "grid grid--2" }, injectionPanel(app, overview.injections), growthPanel(overview.growth)),
     h("div", { class: "grid grid--2" }, categoryPanel(app, overview.categories), dreamingPanel(app, overview.dreaming)),
     h("div", { class: "grid grid--2" },
@@ -185,5 +308,5 @@ export default async function render({ root, app }) {
       }),
       listPanel("最近新增", "按创建时间", overview.recent, { emptyTitle: "还没有记忆", emptyText: "到「新建记忆」写下第一条。" }))
   ]);
-  await Promise.all([heroLoad, restLoad]);
+  await Promise.all([heroLoad, recent.ready, restLoad]);
 }
