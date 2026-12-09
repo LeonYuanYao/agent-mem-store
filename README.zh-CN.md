@@ -313,7 +313,8 @@ memstore dream digest [--since ISO]            # 把 dreaming 的变化整理成
 `dream apply` 不加 `--preview` 就会直接写入记忆。
 
 **给指令文件的规则建议。**「用中文回复」这类每个会话都适用的规则，和具体提问往往不够相似，很少被注入。
-全局记忆或 `host_instruction_files` 有变化时，下一次运行会让判断模型找出这些文件还没写的规则，建议写法和放在哪一节。
+新增全局记忆或其内容改动时，下一次运行会让判断模型看它是不是这类规则、`host_instruction_files` 里各文件写了没有，
+没写的建议一句写法和放在哪一节。改这些文件只会复查还挂着建议的规则，精简文件不会让已经判过的规则再冒出来。
 MemStore 不会改这些文件。`memstore instructions [--refresh]` 查看建议，`memstore instructions dismiss M:<id>`
 让某条不再出现；`instruction_suggestions = false` 关闭这个功能。
 

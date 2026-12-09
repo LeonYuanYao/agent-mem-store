@@ -857,7 +857,7 @@ async function stepRun(
         }
       }
       // Global rules every session should follow, for the instruction files (ADR-0181): its own
-      // step, and only when the Global Memories or the files changed since the last judgment.
+      // step, judging only rules that are new, changed, or still suggested for a changed file (ADR-0198).
       if (configuration.instruction_suggestions && configuration.host_instruction_files.length > 0) {
         const refreshed = await refreshInstructionSuggestions({
           runtimeRoot, vaultRoot: request.vaultRoot, files: configuration.host_instruction_files, model: request.model, now

@@ -34,3 +34,6 @@ suggestions. "Reply in Chinese" and "long-term memory goes to MemStore" for both
 and "no backups unless asked" for the Claude file only, since the Codex file already
 states it. The proxy rule, present in both files, and the task-specific Global Memories
 (a Lark whiteboard routine, a devbox procedure, machine addresses) were not suggested.
+
+ADR-0198 revises when rules are judged: once per rule text, and an instruction-file edit
+reopens only the rules still suggested for that file.

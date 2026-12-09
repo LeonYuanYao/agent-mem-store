@@ -391,9 +391,11 @@ memstore dream digest [--since ISO]            # what dreaming changed, as a cha
 `dream apply` writes Memory unless you pass `--preview`.
 
 **Rules for your instruction files.** Rules that hold in every session ("reply in
-Chinese") are rarely similar enough to a prompt to be injected. When Global Memory
-or the `host_instruction_files` change, the next run asks the judge model which
-such rules a file does not state yet and suggests the text and where to put it.
+Chinese") are rarely similar enough to a prompt to be injected. When a Global
+Memory is new or its text changes, the next run asks the judge model whether it is
+such a rule and whether each of the `host_instruction_files` states it yet, and
+suggests one sentence and where to put it. Editing those files rechecks only the
+rules still suggested for them, so trimming a file never brings a rule back.
 MemStore never edits those files. `memstore instructions [--refresh]` lists the
 suggestions and `memstore instructions dismiss M:<id>` stops one;
 `instruction_suggestions = false` turns this off.

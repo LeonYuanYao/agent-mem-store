@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -10,10 +10,12 @@ import {
   refreshInstructionSuggestions
 } from "../../../src/dreaming/instructions.js";
 import type { DreamModel, InstructionJudgment } from "../../../src/dreaming/model.js";
+import { instructionSuggestionsPath } from "../../../src/dreaming/instructions.js";
 import { readCanonicalMemory, writeCanonicalMemory } from "../../../src/vault/index.js";
 import { makeCanonicalMemory } from "../../helpers/canonical-memory.js";
 
 // ADR-0181: Global rules that hold in every session are suggested for the instruction files.
+// ADR-0198: each rule is judged once per text; a file edit reopens only rules still suggested for that file.
 const directories: string[] = [];
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
@@ -49,14 +51,19 @@ function judgeModel(calls: { rules: string[] }[], fail = false): Pick<DreamModel
   return {
     judgeInstructions: (request) => {
       calls.push({ rules: request.rules.map((rule) => rule.text) });
+      // A file that already states the Chinese rule covers it.
+      const states = (fileId: string) => request.files.find((file) => file.id === fileId)?.text.includes("中文回复") === true;
       if (fail) return Promise.reject(new Error("network down"));
       const results: InstructionJudgment[] = request.rules.map((rule) => {
         const universal = !rule.text.includes("devbox");
         const missing = rule.text.includes("中文");
         return { id: rule.id, applies_everywhere: universal, reason: "test",
-          files: request.files.map((file) => ({ file: file.id, covered: !(universal && missing),
-            merge_into: universal && missing && file.path.includes(".codex") ? "Personality and Behavior" : "",
-            proposal: universal && missing ? `${file.path.includes(".codex") ? "Codex" : "Claude Code"}: reply in Chinese` : "" })) };
+          files: request.files.map((file) => {
+            const lacks = universal && missing && !states(file.id);
+            return { file: file.id, covered: !lacks,
+              merge_into: lacks && file.path.includes(".codex") ? "Personality and Behavior" : "",
+              proposal: lacks ? `${file.path.includes(".codex") ? "Codex" : "Claude Code"}: reply in Chinese` : "" };
+          }) };
       });
       return Promise.resolve({ results, usage: { tokens: 10, seconds: 1 } });
     }
@@ -79,11 +86,12 @@ test("only a rule for every session that a file lacks is suggested, once per cha
   expect((await refreshInstructionSuggestions({ ...base, now: "2026-11-20T04:00:00.000Z" })).outcome).toBe("current");
   expect(calls).toHaveLength(1);
 
-  // An edited file is judged again; the suggestion keeps when it was first made.
+  // An edited file reopens only the rule still suggested for it; the suggestion keeps when it was first made.
   await writeFile(codex, "# Global\n\n## Proxy\n\nDo not touch proxy settings without consent.\n\nBe concise.\n");
   const second = await refreshInstructionSuggestions({ ...base, now: "2026-11-21T03:00:00.000Z" });
   expect(second.outcome).toBe("judged");
   expect(calls).toHaveLength(2);
+  expect(calls[1]?.rules).toEqual([chinese.body]);
   expect(second.state.suggestions[0]?.firstSuggestedAt).toBe("2026-11-20T03:00:00.000Z");
 
   // The digest lists a suggestion in the window it was first made, and not again.
@@ -102,7 +110,7 @@ test("only a rule for every session that a file lacks is suggested, once per cha
   // A dismissed rule is neither suggested nor sent to the judge again.
   await dismissInstructionSuggestion({ runtimeRoot, memoryRef: Number(ref), now: "2026-11-21T05:00:00.000Z" });
   expect((await readInstructionSuggestions(runtimeRoot)).suggestions).toEqual([]);
-  const third = await refreshInstructionSuggestions({ ...base, now: "2026-11-22T03:00:00.000Z" });
+  const third = await refreshInstructionSuggestions({ ...base, now: "2026-11-22T03:00:00.000Z", force: true });
   expect(third.outcome).toBe("judged");
   expect(calls.at(-1)?.rules.some((text) => text.includes("中文"))).toBe(false);
   expect(third.state.suggestions).toEqual([]);
@@ -121,4 +129,75 @@ test("a failed judgment is recorded and retried the next night, never thrown", a
   expect(retried.outcome).toBe("judged");
   expect(retried.state.suggestions).toHaveLength(1);
   expect(retried.state.failedAt).toBeUndefined();
+});
+
+test("a file edit reopens only rules still suggested for that file; new rules, new files and --refresh are judged", async () => {
+  const { runtimeRoot, vaultRoot, claude, codex } = await fixture();
+  const calls: { rules: string[] }[] = [];
+  const base = { runtimeRoot, vaultRoot, model: judgeModel(calls) };
+  await refreshInstructionSuggestions({ ...base, files: [claude, codex], now: "2026-12-09T03:00:00.000Z" });
+  expect(calls[0]?.rules).toHaveLength(3);
+
+  // Compressing a file the user maintains, even dropping a covered rule, reopens nothing.
+  await writeFile(claude, "# 全局规则\n\n- 只留最必要的约束。\n");
+  const compressed = await refreshInstructionSuggestions({ ...base, files: [claude, codex], now: "2026-12-09T04:00:00.000Z" });
+  expect(compressed.outcome).toBe("judged");
+  expect(calls).toHaveLength(2);
+  expect(calls[1]?.rules).toEqual([chinese.body]);
+
+  // Writing the suggested rule into one file clears it for that file only.
+  await writeFile(claude, "# 全局规则\n\n- 默认中文回复。\n");
+  const written = await refreshInstructionSuggestions({ ...base, files: [claude, codex], now: "2026-12-09T05:00:00.000Z" });
+  expect(calls[2]?.rules).toEqual([chinese.body]);
+  expect(written.state.suggestions.map((suggestion) => suggestion.files.map((file) => file.path))).toEqual([[codex]]);
+
+  // Untouched rules and files: no call; the judgments are kept per rule.
+  expect((await refreshInstructionSuggestions({ ...base, files: [claude, codex], now: "2026-12-09T06:00:00.000Z" })).outcome).toBe("current");
+  expect(calls).toHaveLength(3);
+  const saved = JSON.parse(await readFile(instructionSuggestionsPath(runtimeRoot), "utf8")) as { judgments: Record<string, { appliesEverywhere: boolean; files: object }> };
+  expect(saved.judgments[devbox.memoryId]).toMatchObject({ appliesEverywhere: false, files: {} });
+
+  // A newly configured file is judged only for the rules that hold everywhere.
+  const gemini = join(runtimeRoot, "..", ".gemini", "AGENTS.md");
+  await mkdir(join(runtimeRoot, "..", ".gemini"));
+  await writeFile(gemini, "# Global\n");
+  const added = await refreshInstructionSuggestions({ ...base, files: [claude, codex, gemini], now: "2026-12-09T07:00:00.000Z" });
+  expect(added.outcome).toBe("judged");
+  expect(calls[3]?.rules.sort()).toEqual([chinese.body, proxy.body].sort());
+  expect(added.state.suggestions[0]?.files.map((file) => file.path)).toEqual([codex, gemini]);
+
+  // Refiling a rule (a new revision with the same text) reopens nothing; changing its text does.
+  const refiled = { ...makeCanonicalMemory({ memoryId: proxy.memoryId, body: proxy.body, scope: { kind: "global" },
+    revisionId: "msrev_123e4567-e89b-42d3-a456-426614177022", primaryCategory: "failure_recovery_hazard", categoryTags: ["failure_recovery_hazard"] }), predecessorRevisionId: proxy.revisionId };
+  const identity = async (): Promise<string> => {
+    const loaded = await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId: proxy.memoryId });
+    if (loaded === undefined) throw new Error("proxy rule missing");
+    return loaded.contentIdentity;
+  };
+  await writeCanonicalMemory({ runtimeRoot, vaultRoot, actor: "human", memory: refiled, expectedContentIdentity: await identity() });
+  expect((await refreshInstructionSuggestions({ ...base, files: [claude, codex, gemini], now: "2026-12-09T08:00:00.000Z" })).outcome).toBe("current");
+  const revised = { ...makeCanonicalMemory({ memoryId: proxy.memoryId, body: "没有用户同意时不要碰代理、VPS 和隧道配置。", scope: { kind: "global" },
+    revisionId: "msrev_123e4567-e89b-42d3-a456-426614177023" }), predecessorRevisionId: refiled.revisionId };
+  await writeCanonicalMemory({ runtimeRoot, vaultRoot, actor: "human", memory: revised, expectedContentIdentity: await identity() });
+  await refreshInstructionSuggestions({ ...base, files: [claude, codex, gemini], now: "2026-12-09T09:00:00.000Z" });
+  expect(calls[4]?.rules).toEqual([revised.body]);
+
+  // --refresh judges every rule against every file again.
+  await refreshInstructionSuggestions({ ...base, files: [claude, codex, gemini], now: "2026-12-09T10:00:00.000Z", force: true });
+  expect(calls[5]?.rules).toHaveLength(3);
+});
+
+test("state written before ADR-0198 keeps its dismissals and is judged in full once", async () => {
+  const { runtimeRoot, vaultRoot, claude, codex } = await fixture();
+  await mkdir(join(runtimeRoot, "state"), { recursive: true });
+  await writeFile(instructionSuggestionsPath(runtimeRoot), JSON.stringify({ version: 1, inputKey: "old", judgedAt: "2026-12-08T19:30:08.000Z",
+    suggestions: [], dismissed: { [devbox.memoryId]: "2026-12-08T22:05:00.000Z" }, firstSeen: { [chinese.memoryId]: "2026-11-19T19:00:00.000Z" } }));
+  const calls: { rules: string[] }[] = [];
+  const base = { runtimeRoot, vaultRoot, files: [claude, codex], model: judgeModel(calls) };
+  const first = await refreshInstructionSuggestions({ ...base, now: "2026-12-09T03:00:00.000Z" });
+  expect(first.outcome).toBe("judged");
+  expect(calls[0]?.rules.sort()).toEqual([chinese.body, proxy.body].sort());
+  expect(first.state.dismissed).toEqual({ [devbox.memoryId]: "2026-12-08T22:05:00.000Z" });
+  expect(first.state.suggestions[0]?.firstSuggestedAt).toBe("2026-11-19T19:00:00.000Z");
+  expect((await refreshInstructionSuggestions({ ...base, now: "2026-12-09T04:00:00.000Z" })).outcome).toBe("current");
 });
