@@ -1,7 +1,8 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
-import { extname, resolve, sep } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 
 import { errorEnvelope, successEnvelope } from "../contracts/envelope.js";
 import { dashboardRoutes } from "./api/index.js";
@@ -61,6 +62,23 @@ export interface DashboardServer {
 export function defaultWebRoot(): string {
   // dist/dashboard/server.js and src/dashboard/server.ts both resolve to src/dashboard/web.
   return resolve(new URL(".", import.meta.url).pathname, "..", "..", "src", "dashboard", "web");
+}
+
+/**
+ * Third-party browser modules served from the installed package rather than copied into
+ * `web/`: a fixed list of paths, each mapped to one file, so nothing else under
+ * `node_modules` is reachable. Three.js draws the 3D palace; `three.module.js` imports
+ * `./three.core.js`, so both sit under one URL directory.
+ */
+function vendorFiles(): ReadonlyMap<string, string> {
+  const files = new Map<string, string>();
+  try {
+    const build = dirname(createRequire(import.meta.url).resolve("three"));
+    for (const name of ["three.module.js", "three.core.js"]) files.set(`/vendor/three/${name}`, join(build, name));
+  } catch {
+    // Not installed: the paths answer 404 and the 3D view reports that it cannot load.
+  }
+  return files;
 }
 
 function allowedHosts(host: string, port: number): ReadonlySet<string> {
@@ -140,6 +158,27 @@ function guard(request: IncomingMessage, hosts: ReadonlySet<string>, isApi: bool
   }
 }
 
+async function sendFile(response: ServerResponse, filePath: string, method: string): Promise<void> {
+  const body = await readFile(filePath);
+  const type = contentTypes[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+  const headers = { "Content-Type": type, "Cache-Control": "no-cache" };
+  if (method === "HEAD") {
+    response.writeHead(200, { ...securityHeaders, ...headers, "Content-Length": String(body.byteLength) });
+    response.end();
+    return;
+  }
+  send(response, 200, body, headers);
+}
+
+async function serveVendor(response: ServerResponse, filePath: string, method: string): Promise<void> {
+  try {
+    if (!(await stat(filePath)).isFile()) throw new Error("not a file");
+  } catch {
+    throw new HttpError(404, "not_found", "No such page.");
+  }
+  await sendFile(response, filePath, method);
+}
+
 async function serveStatic(response: ServerResponse, webRoot: string, path: string, method: string): Promise<void> {
   let decoded: string;
   try {
@@ -162,15 +201,7 @@ async function serveStatic(response: ServerResponse, webRoot: string, path: stri
     if (error instanceof HttpError) throw error;
     throw new HttpError(404, "not_found", "No such page.");
   }
-  const body = await readFile(filePath);
-  const type = contentTypes[extname(filePath).toLowerCase()] ?? "application/octet-stream";
-  const headers = { "Content-Type": type, "Cache-Control": "no-cache" };
-  if (method === "HEAD") {
-    response.writeHead(200, { ...securityHeaders, ...headers, "Content-Length": String(body.byteLength) });
-    response.end();
-    return;
-  }
-  send(response, 200, body, headers);
+  await sendFile(response, filePath, method);
 }
 
 export async function startDashboardServer(options: DashboardServerOptions): Promise<DashboardServer> {
@@ -184,6 +215,7 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
   });
   const router = new Router();
   router.addAll(dashboardRoutes);
+  const vendor = vendorFiles();
   let hosts: ReadonlySet<string> = new Set();
 
   const server: Server = createServer((request, response) => {
@@ -198,7 +230,10 @@ export async function startDashboardServer(options: DashboardServerOptions): Pro
       guard(request, hosts, isApi);
       if (!isApi) {
         if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method_not_allowed", "Pages are read-only.");
-        await serveStatic(response, context.webRoot, url.pathname, method);
+        const vendorFile = vendor.get(url.pathname);
+        if (vendorFile !== undefined) await serveVendor(response, vendorFile, method);
+        else if (url.pathname.startsWith("/vendor/")) throw new HttpError(404, "not_found", "No such page.");
+        else await serveStatic(response, context.webRoot, url.pathname, method);
         return;
       }
       const matched = router.match(method, url.pathname);

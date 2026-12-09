@@ -306,7 +306,10 @@ previews the change.
 - the Memory library with filters, and each Memory's body, revisions, provenance,
   injection history and similar Memory;
 - search, a semantic star map, Projects, injection receipts, dreaming runs,
-  pending items and system health.
+  pending items and system health;
+- a 3D palace (Three.js) with the relationships the data shows: likely duplicates,
+  the same knowledge in two halls, Memories injected together, themes, hubs and
+  Memories never injected.
 
 Archive, restore, rescope, recategorize, new Human-authored Memory and the answers to dreaming's
 suggestions call the same operations as the CLI, and the dashboard shows a preview

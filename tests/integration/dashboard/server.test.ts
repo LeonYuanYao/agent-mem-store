@@ -83,6 +83,24 @@ describe("dashboard server", () => {
     }
   });
 
+  test("serves only the listed Three.js files from the installed package", async () => {
+    for (const name of ["three.module.js", "three.core.js"]) {
+      const response = await raw({ path: `/vendor/three/${name}` });
+      expect(response.status, name).toBe(200);
+      expect(response.headers["content-type"]).toContain("text/javascript");
+      expect(response.headers["content-security-policy"]).toContain("default-src 'self'");
+    }
+    const module = await raw({ path: "/vendor/three/three.module.js" });
+    expect(module.body).toContain("from './three.core.js'");
+    for (const path of [
+      "/vendor/three/three.webgpu.js", "/vendor/three/package.json", "/vendor/three/../../package.json",
+      "/vendor/three/%2e%2e/three.cjs", "/vendor/zod/index.js", "/vendor/"
+    ]) {
+      const response = await raw({ path });
+      expect(response.status, path).toBe(404);
+    }
+  });
+
   test("rejects requests addressed to another host (DNS rebinding)", async () => {
     const response = await raw({ path: "/api/health", headers: { Host: "attacker.example:80" } });
     expect(response.status).toBe(403);

@@ -38,6 +38,7 @@
     "@modelcontextprotocol/sdk": "1.30.0",
     "js-tiktoken": "1.0.21",
     "smol-toml": "1.7.1",
+    "three": "0.187.0",
     "yaml": "2.9.0",
     "zod": "4.4.3"
   },

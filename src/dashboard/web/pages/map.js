@@ -1,4 +1,5 @@
-// 宫殿地图: the floor plan at full size, and a semantic star map of every active memory.
+// 宫殿地图: the floor plan at full size, a semantic star map of every active memory, and the
+// palace in 3D with the relationships between memories (palace3d.js, loaded on demand).
 
 import { h, s, mount } from "../lib/dom.js";
 import { proportion } from "../lib/charts.js";
@@ -8,7 +9,8 @@ import { button, empty, hideTooltip, load, panel, segmented, showTooltip, tabs }
 
 const VIEWS = [
   { value: "plan", label: "平面图" },
-  { value: "stars", label: "语义星图" }
+  { value: "stars", label: "语义星图" },
+  { value: "3d", label: "立体宫殿" }
 ];
 
 /** Project hues for the star map: Global keeps the gamboge of the central hall; three more, then 其他项目. */
@@ -346,17 +348,41 @@ function starsView(app, query, result) {
 
 // ---------- Page ----------
 
+/** Loads Three.js and the 3D view with the data it draws. */
+async function loadPalace3d(app) {
+  let module;
+  try {
+    module = await import("./palace3d.js");
+  } catch (error) {
+    console.error(error);
+    throw new Error("没能加载 3D 宫殿的脚本（Three.js 由 Dashboard 从 MemStore 的依赖里提供）。在 MemStore 目录运行 pnpm install 后重启 Dashboard 再试。");
+  }
+  const [rooms, relations] = await Promise.all([app.api.get("/api/map/floorplan"), app.api.get("/api/map/relations")]);
+  return { module, rooms: rooms.rooms, relations };
+}
+
 export default async function render({ root, query, app }) {
-  const view = query.get("view") === "stars" ? "stars" : "plan";
+  const requested = query.get("view");
+  const view = VIEWS.some((item) => item.value === requested) ? requested : "plan";
   app.setTitle("宫殿地图", "");
   const body = h("div", { class: "stack palace-map" });
   root.append(
     tabs(VIEWS, view, (value) => app.navigate(app.href("/map", { view: value === "plan" ? "" : value }))),
     body);
+  let cleanup3d;
   if (view === "plan") {
     await load(body, () => app.api.get("/api/map/floorplan"), (result) => planView(app, query, result));
-  } else {
+  } else if (view === "stars") {
     await load(body, () => app.api.get("/api/map/semantic"), (result) => starsView(app, query, result));
+  } else {
+    await load(body, () => loadPalace3d(app), ({ module, rooms, relations }) => {
+      const built = module.palace3dView(app, query, rooms, relations);
+      cleanup3d = built.cleanup;
+      return built.element;
+    });
   }
-  return () => hideTooltip();
+  return () => {
+    hideTooltip();
+    cleanup3d?.();
+  };
 }

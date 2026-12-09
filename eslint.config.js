@@ -19,7 +19,7 @@ export default tseslint.config(
         "KeyboardEvent", "ResizeObserver", "IntersectionObserver", "matchMedia", "getComputedStyle",
         "requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout",
         "setInterval", "clearInterval", "performance", "Intl", "AbortController", "Blob",
-        "devicePixelRatio", "Path2D", "DOMParser", "CustomEvent", "MouseEvent"
+        "devicePixelRatio", "Path2D", "DOMParser", "CustomEvent", "MouseEvent", "MutationObserver"
       ].map((name) => [name, "readonly"]))
     }
   },

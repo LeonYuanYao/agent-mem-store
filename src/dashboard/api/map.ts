@@ -1,12 +1,7 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-
-import { z } from "zod";
-
 import type { DashboardContext } from "../context.js";
 import type { Route } from "../http.js";
 import { categoryRank, memorySummary, summaryLookups, type MemorySummary } from "./shared.js";
+import { readActiveIndex, readVectors, vectorSetKey } from "./vectors.js";
 
 // ---------- Floor plan ----------
 
@@ -130,17 +125,6 @@ interface Layout {
   readonly coordinates: ReadonlyMap<string, readonly [number, number]>;
   readonly elapsedMs: number;
 }
-
-const activeIndexSchema = z.object({
-  index_revision_id: z.string(),
-  directory_path: z.string(),
-  dimensions: z.number().int().positive()
-});
-
-const documentRowSchema = z.object({
-  memory_id: z.string(),
-  vector_ordinal: z.number().int().nonnegative()
-});
 
 /** t-SNE cost grows with n²; beyond this the map falls back to PCA. */
 // Exact t-SNE is quadratic and runs on the server's event loop: about 0.8 s for 613 points, so
@@ -407,47 +391,22 @@ async function computeLayout(vectors: Float64Array, memoryIds: readonly string[]
 }
 
 async function semantic(context: DashboardContext): Promise<SemanticResult> {
-  const index = await context.read((database) => {
-    const active = database.prepare(
-      `SELECT revision.index_revision_id, revision.directory_path, revision.dimensions
-       FROM active_retrieval_index AS active
-       JOIN retrieval_index_revisions AS revision ON revision.index_revision_id = active.index_revision_id
-       WHERE active.singleton = 1 AND revision.state = 'complete'`
-    ).get();
-    if (active === undefined) return undefined;
-    const parsed = activeIndexSchema.parse(active);
-    const documents = database.prepare(
-      "SELECT memory_id, vector_ordinal FROM retrieval_documents WHERE index_revision_id = ? ORDER BY vector_ordinal"
-    ).all(parsed.index_revision_id).map((row) => documentRowSchema.parse(row));
-    return { ...parsed, documents };
-  });
+  const index = await readActiveIndex(context);
   if (index === undefined) return { indexRevisionId: null, method: null, points: [], projects: [], reason: "no_active_index" };
 
   const [records, lookups] = await Promise.all([context.store.all(), summaryLookups(context)]);
   const activeRecords = new Map(records.filter((record) => record.lifecycle === "active").map((record) => [record.id, record]));
-  const documents = index.documents.filter((document) => activeRecords.has(document.memory_id));
+  const documents = index.documents.filter((document) => activeRecords.has(document.memoryId));
   if (documents.length === 0) {
-    return { indexRevisionId: index.index_revision_id, method: null, points: [], projects: [], reason: "no_indexed_memories" };
+    return { indexRevisionId: index.indexRevisionId, method: null, points: [], projects: [], reason: "no_indexed_memories" };
   }
-  const memoryIds = documents.map((document) => document.memory_id);
-  const key = `${index.index_revision_id}:${createHash("sha256").update(memoryIds.join("\n")).digest("hex")}`;
+  const memoryIds = documents.map((document) => document.memoryId);
   let layout: Layout;
   try {
-    layout = await cachedLayout(context, key, async () => {
-      const bytes = await readFile(join(index.directory_path, "vectors.f32"));
-      const dimensions = index.dimensions;
-      const vectors = new Float64Array(documents.length * dimensions);
-      documents.forEach((document, row) => {
-        const offset = document.vector_ordinal * dimensions * 4;
-        if (offset + dimensions * 4 > bytes.byteLength) throw new Error("Vector file is shorter than the index documents.");
-        for (let column = 0; column < dimensions; column += 1) {
-          vectors[row * dimensions + column] = bytes.readFloatLE(offset + column * 4);
-        }
-      });
-      return computeLayout(vectors, memoryIds, dimensions);
-    });
+    layout = await cachedLayout(context, vectorSetKey(index.indexRevisionId, memoryIds), async () =>
+      computeLayout(await readVectors(index, documents), memoryIds, index.dimensions));
   } catch {
-    return { indexRevisionId: index.index_revision_id, method: null, points: [], projects: [], reason: "index_files_unreadable" };
+    return { indexRevisionId: index.indexRevisionId, method: null, points: [], projects: [], reason: "index_files_unreadable" };
   }
 
   const projectCounts = new Map<string, { id: string; name: string; count: number }>();
@@ -480,7 +439,7 @@ async function semantic(context: DashboardContext): Promise<SemanticResult> {
     if ((left.id === "global") !== (right.id === "global")) return left.id === "global" ? -1 : 1;
     return right.count - left.count || left.name.localeCompare(right.name);
   });
-  return { indexRevisionId: index.index_revision_id, method: layout.method, points, projects, elapsedMs: layout.elapsedMs };
+  return { indexRevisionId: index.indexRevisionId, method: layout.method, points, projects, elapsedMs: layout.elapsedMs };
 }
 
 export const routes: readonly Route[] = [

@@ -5,13 +5,14 @@
 ## Responsibility
 
 Serves a local web UI for viewing, visualizing and managing every Memory: overview,
-memory library and detail, search, palace map, projects, injection history, dreaming
-runs, pending items and system health. It is another surface over the same
+memory library and detail, search, palace map (floor plan, semantic star map and a 3D palace
+with the relationships between Memories), projects, injection history, dreaming runs, pending
+items and system health. It is another surface over the same
 operations as the CLI and MCP; it owns no domain policy.
 
 ## Start here
 
-- [server.ts](server.ts) — HTTP server: loopback only, request guard, static files, API dispatch.
+- [server.ts](server.ts) — HTTP server: loopback only, request guard, static files, the vendor list, API dispatch.
 - [context.ts](context.ts) — per-process state: read-only database access, caches, lazy embedding model.
 - [store.ts](store.ts) — every catalogued Memory with its parsed canonical file (cached by mtime), Projects, injection counts.
 - [api/](api/) — one module per area, each exporting `routes`; [api/index.ts](api/index.ts) registers them.
@@ -19,8 +20,12 @@ operations as the CLI and MCP; it owns no domain policy.
   process that starts on first use and exits after ten idle minutes: the model runtime keeps its native
   memory after disposal, so it never loads into the resident server.
 - [cli.ts](cli.ts) and [launch-agent.ts](launch-agent.ts) — `memstore dashboard serve|install|uninstall|status|restart|open`.
+- [api/relations.ts](api/relations.ts) and [api/vectors.ts](api/vectors.ts) — relationships between Memories for the
+  3D palace, and the index vectors they share with the star map's layout.
 - [web/](web/) — browser assets: plain ES modules, no build step. `app.js` is the shell and router;
-  `lib/` holds shared components; `pages/` holds one module per route.
+  `lib/` holds shared components; `pages/` holds one module per route. The 3D palace is
+  [pages/palace3d.js](web/pages/palace3d.js) over [lib/palace3d/](web/lib/palace3d/) (layout without
+  Three.js, orbit controls, the Three.js scene); `pages/map.js` imports it only when that view opens.
 
 ## Flow and collaborators
 
@@ -69,6 +74,12 @@ check without one shows its name, so add a label with each new check.
   runs touched is listed once, under the first of written, revised, review_due; `observed` is only a count. The result
   also lists failed runs updated in the window and every unfinished run. Keep the route ahead of `/api/dreams/:id`, which
   would otherwise read "recent" as a run ID. Read-only, like the digest.
+- `GET /api/map/relations` (ADR-0199) feeds the 3D palace. From the active index's vectors: `duplicates`,
+  `echoes` (the same knowledge in two halls), `themes` and every Memory's nearest `neighbors`; from retrieval
+  receipts: `together` (selected for the same user prompt at least twice), `hubs` and `dormant` (never injected,
+  written at least 30 days ago). `rules` carries the thresholds and `semanticUnavailable` says why the semantic part
+  is empty when it is. The pairwise pass is cached per index revision and Memory set, like the star map's layout.
+  Nothing is written and no model is called; the relationships are for the user to read.
 - Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`. The receipt list shows a read as the Memory's reference and its body on one line (`readMemory`), never a private Memory's text.
 
 ## State and side effects
@@ -86,7 +97,9 @@ so the running process loads the new code; browser assets are read from disk on 
   guard). Every `/api/` request, reads included, needs `X-MemStore-Dashboard: 1` (some reads write a
   receipt or cost CPU, and a foreign page cannot add the header); writes also need
   `Content-Type: application/json` and, if present, a same-origin `Origin`. Do not add CORS headers.
-- Static files resolve inside `web/` after `realpath`; anything else is a 404.
+- Static files resolve inside `web/` after `realpath`; anything else is a 404. The one exception is the fixed
+  vendor list in `server.ts`: `/vendor/three/three.module.js` and `/vendor/three/three.core.js` map to those files
+  of the installed `three` package, and every other `/vendor/` path is a 404. Add a file there only by name.
 - Stored Markdown only gets clickable http(s) and in-page links: an `obsidian:` URL in model-written
   text could make Obsidian overwrite Vault files.
 - Browser code renders stored text with text nodes only (see `web/lib/dom.js`, `web/lib/markdown.js`);
@@ -108,3 +121,5 @@ To look at the UI on real data without installing: `memstore dashboard serve --p
 Design system tokens live at the top of [web/styles.css](web/styles.css): mineral-pigment palette
 (石青 azurite, 石绿 malachite, 藤黄 gamboge, 朱砂 cinnabar for the Human-authored seal), Songti headings,
 PingFang UI text. The palace floor plan is the one bold visual; other pages stay quiet.
+The 3D palace reads the same tokens through `getComputedStyle` and recolors when the theme changes; it renders only
+when something moves, and its cleanup disposes the WebGL context, so leaving the view frees the GPU.

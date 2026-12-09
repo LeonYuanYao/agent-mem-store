@@ -7,6 +7,7 @@ import { routes as mapRoutes } from "./map.js";
 import { routes as memoryRoutes } from "./memories.js";
 import { routes as overviewRoutes } from "./overview.js";
 import { routes as projectRoutes } from "./projects.js";
+import { routes as relationRoutes } from "./relations.js";
 import { routes as searchRoutes } from "./search.js";
 import { routes as systemRoutes } from "./system.js";
 
@@ -16,6 +17,7 @@ export const dashboardRoutes: readonly Route[] = [
   ...memoryRoutes,
   ...searchRoutes,
   ...mapRoutes,
+  ...relationRoutes,
   ...projectRoutes,
   ...injectionRoutes,
   ...dreamRoutes,
