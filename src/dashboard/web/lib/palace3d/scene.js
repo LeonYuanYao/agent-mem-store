@@ -15,6 +15,8 @@ const WALL_THICKNESS = 0.14;
 const TILE = 0.8;
 const SLAB = 0.18;
 const ARC_SEGMENTS = 20;
+const BASE_RADIUS = 0.028;
+const BASE_OPACITY = 0.75;
 
 /** Edge kinds: CSS color token for each. */
 export const EDGE_COLORS = {
@@ -195,43 +197,60 @@ export function createPalaceScene(container, rooms, handlers = {}, options = {})
     if (!tile) return null;
     return new THREE.Vector3(tile.x, heights[indexOf.get(label)] + 0.05, tile.z);
   };
+  /** The tallest block in each hall, by the layout's hall index. */
+  const hallTops = new Map();
+  labels.forEach((label, index) => {
+    const hall = layout.tiles.get(label).hall;
+    hallTops.set(hall, Math.max(hallTops.get(hall) ?? 0, heights[index]));
+  });
   function curveOf(a, b) {
     const start = anchor(a);
     const end = anchor(b);
     if (!start || !end) return null;
     const distance = start.distanceTo(end);
+    // Most pairs are in one hall, a few tiles apart among taller blocks; an arc kept low would be
+    // hidden by them, so it rises above the tallest block of either hall. A quadratic curve peaks
+    // halfway between its ends' mean height and its control point.
+    const above = Math.max(hallTops.get(layout.tiles.get(a).hall) ?? 0, hallTops.get(layout.tiles.get(b).hall) ?? 0) + 0.5;
+    const peak = Math.max(Math.max(start.y, end.y) + 0.4 + distance * 0.15, above);
     const middle = start.clone().add(end).multiplyScalar(0.5);
-    middle.y = Math.max(start.y, end.y) + 0.8 + distance * 0.3;
+    middle.y = 2 * peak - (start.y + end.y) / 2;
     return new THREE.QuadraticBezierCurve3(start, middle, end);
   }
 
   const baseLayers = new Map();
   const baseMaterials = new Map();
-  /** edgesByKind: { together: [{ a, b }], ... } shown as thin lines when the kind is on. */
+  /** The base edge kinds shown; the bold arcs of a focus follow it too. */
+  let shownKinds = null;
+  const shows = (kind) => !baseLayers.has(kind) || shownKinds === null || shownKinds.has(kind);
+  /**
+   * edgesByKind: { together: [{ a, b }], ... } shown as thin tubes when the kind is on. WebGL draws
+   * lines one device pixel wide whatever the width asked, too faint to tell a layer on from off.
+   */
   function setBaseEdges(edgesByKind) {
     for (const [kind, edges] of Object.entries(edgesByKind)) {
       const old = baseLayers.get(kind);
       if (old) {
         scene.remove(old);
-        old.geometry.dispose();
-      }
-      const points = [];
-      for (const edge of edges) {
-        const curve = curveOf(edge.a, edge.b);
-        if (!curve) continue;
-        const sampled = curve.getPoints(ARC_SEGMENTS);
-        for (let index = 0; index < sampled.length - 1; index += 1) points.push(sampled[index], sampled[index + 1]);
+        for (const child of old.children) child.geometry.dispose();
       }
       let material = baseMaterials.get(kind);
       if (!material) {
-        material = keep(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false }));
+        material = keep(new THREE.MeshBasicMaterial({ transparent: true, opacity: BASE_OPACITY, depthWrite: false }));
         material.color = colorOf(EDGE_COLORS[kind] ?? "--ink-3");
         baseMaterials.set(kind, material);
       }
-      const lines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points), material);
-      lines.renderOrder = 2;
-      baseLayers.set(kind, lines);
-      scene.add(lines);
+      const group = new THREE.Group();
+      for (const edge of edges) {
+        const curve = curveOf(edge.a, edge.b);
+        if (!curve) continue;
+        const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, ARC_SEGMENTS, BASE_RADIUS, 4, false), material);
+        tube.renderOrder = 2;
+        group.add(tube);
+      }
+      group.visible = shows(kind);
+      baseLayers.set(kind, group);
+      scene.add(group);
     }
     invalidate();
   }
@@ -446,9 +465,11 @@ export function createPalaceScene(container, rooms, handlers = {}, options = {})
   return {
     layout,
     setBaseEdges,
-    /** Shows only the base edge kinds in `kinds` (a Set). */
+    /** Shows only the base edge kinds in `kinds` (a Set), as thin tubes and as a focus's bold arcs. */
     setLayers(kinds) {
-      for (const [kind, lines] of baseLayers) lines.visible = kinds.has(kind);
+      shownKinds = new Set(kinds);
+      for (const [kind, group] of baseLayers) group.visible = shows(kind);
+      for (const tube of focusGroup.children) tube.visible = shows(tube.userData.kind);
       invalidate();
     },
     /**
@@ -458,12 +479,14 @@ export function createPalaceScene(container, rooms, handlers = {}, options = {})
     focus(focus) {
       clearFocusArcs();
       focused = focus ? new Set(focus.labels) : null;
-      for (const material of baseMaterials.values()) material.opacity = focused ? 0.12 : 0.55;
+      for (const material of baseMaterials.values()) material.opacity = focused ? 0.12 : BASE_OPACITY;
       for (const edge of focus?.edges ?? []) {
         const curve = curveOf(edge.a, edge.b);
         if (!curve) continue;
         const radius = edge.kind === "neighbor" || edge.kind === "theme" ? 0.035 : 0.05;
         const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, ARC_SEGMENTS, radius, 6, false), focusMaterial(edge.kind));
+        tube.userData.kind = edge.kind;
+        tube.visible = shows(edge.kind);
         focusGroup.add(tube);
       }
       paintTiles();
@@ -493,7 +516,7 @@ export function createPalaceScene(container, rooms, handlers = {}, options = {})
       themeObserver.disconnect();
       controls.dispose();
       clearFocusArcs();
-      for (const lines of baseLayers.values()) lines.geometry.dispose();
+      for (const group of baseLayers.values()) for (const tube of group.children) tube.geometry.dispose();
       for (const item of disposables) item.dispose?.();
       tiles.dispose();
       seals.dispose();
