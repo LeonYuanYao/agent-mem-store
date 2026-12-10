@@ -307,11 +307,13 @@ previews the change.
   injection history and similar Memory;
 - search, a semantic star map, Projects, injection receipts, dreaming runs,
   pending items and system health;
-- a 3D palace (Three.js) with the relationships the data shows: likely duplicates,
-  the same knowledge in two halls, Memories injected together, themes, hubs and
-  Memories never injected.
+- a 3D palace (Three.js) with the relationships the data shows: highly similar
+  pairs, the same knowledge in two halls, Memories injected together, themes, hubs,
+  and Memories never injected (split into never offered by retrieval and offered
+  but always left out). A similar pair or an echo can be archived on either side,
+  or marked as not the same, right there.
 
-Archive, restore, rescope, recategorize, new Human-authored Memory and the answers to dreaming's
+Archive, restore, rescope, recategorize, new Human-authored Memory, merges and the answers to dreaming's
 suggestions call the same operations as the CLI, and the dashboard shows a preview
 before each one applies. It cannot delete anything permanently.
 
@@ -404,6 +406,17 @@ MemStore never edits those files. `memstore instructions [--refresh]` lists the
 suggestions and `memstore instructions dismiss M:<id>` stops one;
 `instruction_suggestions = false` turns this off.
 
+**Merging fragments of one topic.** Dreaming writes one statement per fact, so a
+topic can end up as several Memories that crowd each other out of injection. Once a
+week the model looks at the themes made only of dreaming Memory in one hall, decides
+which members are one topic, and drafts a merged Memory: a short statement that is
+injected and the remaining facts. Nothing changes until you accept a draft in the
+dashboard's 待处理 (where you can edit it first) or with `memstore merges accept <id>`;
+accepting writes the merged Memory and archives the members pointing at it, so
+restoring them undoes it. `memstore merges [--refresh]` lists drafts (or drafts
+now), `memstore merges dismiss <id>` declines one for good, and
+`merge_suggestions = false` turns this off.
+
 **Older rule suggestions.** Runs from before ADR-0193 asked you about rules found
 in your own words. `memstore rules [all]` lists any left;
 `memstore rules accept <id> [--text TEXT] [--scope project|global]` keeps one as
@@ -480,6 +493,7 @@ cannot remove context a subagent inherited from its parent.
 | `host_skill_roots` | `[]` | Skill directories agents load; in a Git Project, knowledge that every agent working there loads from them is not written as Memory |
 | `host_instruction_files` | `[]` | Instruction files every session loads; apply treats them as Human-authored |
 | `instruction_suggestions` | `true` | Suggest Global rules for `host_instruction_files` |
+| `merge_suggestions` | `true` | Draft merges of one topic's dreaming Memories once a week |
 | `codex_home` | unset | Codex home for dreaming's model calls. When set it takes precedence over `MEMSTORE_LUNA_CODEX_HOME`; when unset, that variable is used (setup writes it into the Worker from `--luna-codex-home`, default `~/.codex`), then `~/.codex` |
 
 The section is validated as a whole: an unknown or misspelled key makes it invalid,

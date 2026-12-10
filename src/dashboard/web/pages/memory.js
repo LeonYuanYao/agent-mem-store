@@ -69,6 +69,7 @@ function archiveReason(reason) {
   if (!reason) return { how: "归档", why: null };
   if (reason.startsWith("manual:")) return { how: "手动归档", why: text(reason.slice(7)) };
   if (reason.startsWith("rescoped:")) return { how: "改作用域时归档", why: text(reason.slice(9)) };
+  if (reason.startsWith("merged:")) return { how: "合并时归档", why: "和同一话题的几条一起并成了一条新记忆" };
   if (reason === "explicit_human_successor") return { how: "归档", why: "被用户写的新版本取代" };
   if (reason === "superseded") return { how: "归档", why: "被更新的记忆取代" };
   return { how: "归档", why: reason };
@@ -327,6 +328,8 @@ function provenancePanel(memory, app) {
           entry.itemId ? h("span", { class: "muted small mono" }, entry.itemId) : null];
       case "moved_from":
         return [h("span", { class: "chip" }, "移自"), memoryLink(app, entry.memory)];
+      case "merged_from":
+        return [h("span", { class: "chip" }, "合并自"), memoryLink(app, entry.memory)];
       case "evidence":
         return [h("span", { class: "chip", title: "证据来源" }, clip(entry.source, 28)), h("span", { class: "small mdet-evidence" }, entry.text)];
       default: {
@@ -341,7 +344,10 @@ function provenancePanel(memory, app) {
     title: "出处",
     body: h("div", { class: "stack" },
       dreaming ? h("p", { class: "small" },
-        "由 Dreaming 运行 ", h("a", { class: "mono", href: app.href(`/dream/${encodeURIComponent(dreaming.createdRunId)}`) }, clip(dreaming.createdRunId, 24)), " 写入",
+        // A merge suggestion the user accepted writes dreaming Memory without a run (ADR-0200).
+        dreaming.createdRunId.startsWith("merge:")
+          ? `由合并建议 ${dreaming.createdRunId.slice(6)} 写入`
+          : ["由 Dreaming 运行 ", h("a", { class: "mono", href: app.href(`/dream/${encodeURIComponent(dreaming.createdRunId)}`) }, clip(dreaming.createdRunId, 24)), " 写入"],
         dreaming.updatedRunId !== dreaming.createdRunId
           ? ["，最近由 ", h("a", { class: "mono", href: app.href(`/dream/${encodeURIComponent(dreaming.updatedRunId)}`) }, clip(dreaming.updatedRunId, 24)), " 更新"]
           : null,

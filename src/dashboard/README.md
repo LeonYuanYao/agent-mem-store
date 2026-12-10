@@ -21,7 +21,9 @@ operations as the CLI and MCP; it owns no domain policy.
   memory after disposal, so it never loads into the resident server.
 - [cli.ts](cli.ts) and [launch-agent.ts](launch-agent.ts) — `memstore dashboard serve|install|uninstall|status|restart|open`.
 - [api/relations.ts](api/relations.ts) and [api/vectors.ts](api/vectors.ts) — relationships between Memories for the
-  3D palace, and the index vectors they share with the star map's layout.
+  3D palace (the semantic ones computed in [quality/relations.ts](../quality/relations.ts)), and the index vectors they
+  share with the star map's layout. [relation-dismissals.ts](relation-dismissals.ts) keeps the pairs the user marked
+  「不是一回事」 in `<runtime>/state/dashboard-relation-dismissals.json`, the dashboard's only state of its own.
 - [web/](web/) — browser assets: plain ES modules, no build step. `app.js` is the shell and router;
   `lib/` holds shared components; `pages/` holds one module per route. The 3D palace is
   [pages/palace3d.js](web/pages/palace3d.js) over [lib/palace3d/](web/lib/palace3d/) (layout without
@@ -31,8 +33,9 @@ operations as the CLI and MCP; it owns no domain policy.
 
 ```text
 browser ──HTTP──► server.ts guard ──► api/<area>.ts ──reads──► context.read (read-only SQLite) / store (Vault files)
-                                               └──writes──► operations/* (memory-lifecycle, memory-scope, memory-category, remember, rule-suggestions)
-                                                            dreaming/instructions (dismiss)
+                                               └──writes──► operations/* (memory-lifecycle, memory-scope, memory-category, memory-merge, remember, rule-suggestions)
+                                                            dreaming/instructions, dreaming/merges (dismiss)
+                                                            relation-dismissals.ts (pairs marked not the same)
 ```
 
 The dashboard reuses `operations/recall.ts` for search, `operations/status.ts` and
@@ -74,17 +77,28 @@ check without one shows its name, so add a label with each new check.
   runs touched is listed once, under the first of written, revised, review_due; `observed` is only a count. The result
   also lists failed runs updated in the window and every unfinished run. Keep the route ahead of `/api/dreams/:id`, which
   would otherwise read "recent" as a run ID. Read-only, like the digest.
-- `GET /api/map/relations` (ADR-0199) feeds the 3D palace. From the active index's vectors: `duplicates`,
-  `echoes` (the same knowledge in two halls), `themes` and every Memory's nearest `neighbors`; from retrieval
+- `GET /api/map/relations` (ADR-0199) feeds the 3D palace. From the active index's vectors: `duplicates`
+  (shown as 高度相似: mostly facets of one topic, a few true repeats), `echoes` (the same knowledge in two halls),
+  `themes` (two Human-authored Memories never link) and every Memory's nearest `neighbors`; from retrieval
   receipts: `together` (selected for the same user prompt at least twice), `hubs` and `dormant` (never injected,
-  written at least 30 days ago). `rules` carries the thresholds and `semanticUnavailable` says why the semantic part
+  written at least 30 days ago), split into `unseen` (never a candidate of a user prompt) and `passedOver` (a
+  candidate, never selected, with how often Jev rejected it and how often the rest of retrieval left it out; ADR-0200).
+  Pairs marked not the same are left out and counted in `dismissedPairs`.
+- `POST /api/map/relations/dismiss` with `{ a, b, kind: "duplicate" | "echo", apply }` marks a pair 「不是一回事」;
+  `POST /api/map/relations/restore` with `{ apply }` shows every marked pair again. Neither changes a Memory. The 3D
+  view also archives either side of a pair through `/api/memories/:ref/lifecycle`, with a reason naming the other.
+- Merge suggestions (ADR-0200) are part of `GET /api/inbox` (`merges`, counted in the badge): only those whose members
+  are all active at the revision the draft read (or already archived into it by an interrupted acceptance, so it can be finished), each with the members' bodies and the theme's members left out.
+  `POST /api/merges/:id/accept` with `{ apply, title?, statement?, detail? }` previews or merges through
+  `operations/memory-merge.ts`, with the user's corrections to the draft; a member changed since answers 409
+  (`suggestion_stale`). `POST /api/merges/:id/dismiss` with `{ apply }` declines it for good. `rules` carries the thresholds and `semanticUnavailable` says why the semantic part
   is empty when it is. The pairwise pass is cached per index revision and Memory set, like the star map's layout.
   Nothing is written and no model is called; the relationships are for the user to read.
 - Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`. The receipt list shows a read as the Memory's reference and its body on one line (`readMemory`), never a private Memory's text.
 
 ## State and side effects
 
-Read-only except explicit writes through operations. The server starts at about 120 MB and stays a few
+Read-only except explicit writes through operations and the relation dismissals file. The server starts at about 120 MB and stays a few
 hundred MB; the embedding child takes about 1.3 GB only while semantic search is in use. Search through `executeRecall` records an
 explicit retrieval receipt (caller identity `dashboard`), like `memstore recall search`.
 The LaunchAgent `com.leonyuanyaoyao.memstore.dashboard` runs `dist/cli/main.js dashboard serve`

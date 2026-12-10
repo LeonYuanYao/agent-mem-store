@@ -212,3 +212,9 @@
 .p3d-row__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .p3d-row__note { color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .p3d-ref { flex: none; }
+.p3d-actions { display: flex; flex-direction: column; gap: 4px; padding: 4px 6px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.p3d-actions p { margin: 0; }
+.p3d-actions__row { display: flex; flex-wrap: wrap; gap: 6px; }
+.p3d-card__foot { margin: 4px 0 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.p3d-preview { display: flex; flex-direction: column; gap: 4px; }
+.p3d-preview__head { display: flex; align-items: baseline; gap: 8px; }

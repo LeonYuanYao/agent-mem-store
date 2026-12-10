@@ -139,3 +139,12 @@
 .care-config-grid { align-items: start; }
 .care-storage-head { padding: 4px 18px 12px; border-bottom: 1px solid var(--line); }
 .care-check__detail--quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+
+.care-merge__title { margin: 0; }
+.care-merge__draft { display: flex; flex-direction: column; gap: 6px; }
+.care-merge__draft .care-rule__text { margin: 0; }
+.care-merge__facts { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.care-merge__members summary { cursor: pointer; color: var(--ink-2); font-size: var(--step--1); }
+.care-merge__members ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
+.care-merge__body { color: var(--ink-2); white-space: pre-wrap; margin-top: 2px; }
+.care-merge__edit { width: 100%; resize: vertical; font: inherit; line-height: 1.55; }

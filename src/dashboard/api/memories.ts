@@ -171,6 +171,7 @@ type ProvenanceEntry =
   | { readonly kind: "session"; readonly raw: string; readonly sessionId: string }
   | { readonly kind: "dream"; readonly raw: string; readonly runId: string; readonly itemId: string | null }
   | { readonly kind: "moved_from"; readonly raw: string; readonly memory: MemoryLink }
+  | { readonly kind: "merged_from"; readonly raw: string; readonly memory: MemoryLink }
   | { readonly kind: "evidence"; readonly raw: string; readonly source: string; readonly text: string }
   | { readonly kind: "other"; readonly raw: string };
 
@@ -185,6 +186,9 @@ function parseProvenance(raw: string, byId: ReadonlyMap<string, MemoryRecord>): 
   }
   if (raw.startsWith("scope:moved-from:")) {
     return { kind: "moved_from", raw, memory: memoryLink(byId, raw.slice("scope:moved-from:".length)) };
+  }
+  if (raw.startsWith("merged-from:")) {
+    return { kind: "merged_from", raw, memory: memoryLink(byId, raw.slice("merged-from:".length)) };
   }
   if (raw.startsWith("evidence:")) {
     const rest = raw.slice("evidence:".length);

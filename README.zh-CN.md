@@ -245,9 +245,9 @@ MCP 客户端也能做归档、恢复和改作用域；不传 `apply` 就是预�
 - 总览页是宫殿平面图：每个项目一座厅，每条记忆一块按类别着色的地砖；还有「最近整理」，跨项目列出 dreaming 最近新写入、修订和标为待复核的记忆，内容同 `memstore dream digest`；
 - 记忆库可以筛选，每条记忆能看正文、修订历史、出处、注入记录和相似记忆；
 - 另有搜索、语义星图、项目、注入记录、dreaming 运行、待处理事项和系统状态；
-- 立体宫殿（Three.js）画出从数据里看出的关联：疑似重复、不同厅里讲同一件事、常被一起注入、主题群、枢纽记忆和从没被注入过的记忆。
+- 立体宫殿（Three.js）画出从数据里看出的关联：高度相似、不同厅里讲同一件事、常被一起注入、主题群、枢纽记忆，以及从没被注入过的记忆（分成从没被检索到、检索到但没被选上两类）。高度相似和跨厅回响可以就地归档其中一条，或标记为不是一回事。
 
-归档、恢复、改作用域、改类别、新建人工记忆，以及回应 dreaming 的各种建议，调用的都是和 CLI 相同的操作，
+归档、恢复、改作用域、改类别、新建人工记忆、合并，以及回应 dreaming 的各种建议，调用的都是和 CLI 相同的操作，
 每一步生效前 dashboard 都会先给出预览。它没有永久删除功能。
 
 ```sh
@@ -319,6 +319,13 @@ memstore dream digest [--since ISO]            # 把 dreaming 的变化整理成
 MemStore 不会改这些文件。`memstore instructions [--refresh]` 查看建议，`memstore instructions dismiss M:<id>`
 让某条不再出现；`instruction_suggestions = false` 关闭这个功能。
 
+**合并同一话题的碎片。** dreaming 一条事实写一条记忆，同一个话题常被拆成好几条，注入时互相挤占名额。
+每周一次，模型查看「同一个厅里全是 dreaming 记忆」的主题群，判断哪些成员是同一个话题，并起草合并后的记忆：
+一句会被注入的核心陈述，加上其余事实。你在 dashboard 的「待处理」里接受草稿（可以先改）或运行
+`memstore merges accept <id>` 之前，什么都不会变；接受后写入合并的新记忆，原来几条归档并指向它，恢复它们即可撤销。
+`memstore merges [--refresh]` 查看草稿（或立即起草），`memstore merges dismiss <id>` 让这几条不再被建议合并，
+`merge_suggestions = false` 关闭这个功能。
+
 **早期的规则提议。** ADR-0193 之前的运行，会把从你原话里找到的规则拿来问你。`memstore rules [all]` 列出还没处理的，
 `memstore rules accept <id> [--text TEXT] [--scope project|global]` 把一条存成你自己的记忆，
 `memstore rules dismiss <id>` 不要它。
@@ -385,6 +392,7 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | `host_skill_roots` | `[]` | agent 会加载的 Skill 目录；在 Git 项目里，每个 agent 都会从中加载的知识不再写成记忆 |
 | `host_instruction_files` | `[]` | 每个会话都会加载的指令文件；apply 时当作人工撰写的知识 |
 | `instruction_suggestions` | `true` | 为 `host_instruction_files` 建议全局规则 |
+| `merge_suggestions` | `true` | 每周为同一话题的 dreaming 记忆起草合并建议 |
 | `codex_home` | 不设置 | dreaming 模型调用用的 Codex 目录。设置了就优先于 `MEMSTORE_LUNA_CODEX_HOME`；不设置时用这个环境变量（安装器按 `--luna-codex-home` 写进 Worker，默认 `~/.codex`），再没有就用 `~/.codex` |
 
 这一段整体校验：有一个未知或拼错的键，整段就无效，dreaming 回到默认值，也就是关闭。`memstore doctor` 会在 `runtime_config` 一项里指出是哪个键。

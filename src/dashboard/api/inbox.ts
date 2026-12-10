@@ -6,7 +6,10 @@ import {
   readInstructionSuggestions,
   type InstructionSuggestion
 } from "../../dreaming/instructions.js";
+import { dismissMergeSuggestion, readMergeSuggestion, readMergeSuggestions, type MergeSuggestion } from "../../dreaming/merges.js";
 import { findRuleSuggestion, type RuleSuggestion } from "../../dreaming/suggestions.js";
+import { acceptMergeSuggestion } from "../../operations/memory-merge.js";
+import { SecretContentError, VaultRevisionConflictError } from "../../vault/index.js";
 import { acceptRule, dismissRule, listRules } from "../../operations/rule-suggestions.js";
 import type { DashboardContext } from "../context.js";
 import { HttpError, type Route } from "../http.js";
@@ -21,6 +24,15 @@ export interface InboxRule extends RuleSuggestion {
 export interface InboxInstruction extends InstructionSuggestion {
   /** Portable reference of the Global Memory, `M:123`. */
   readonly label: string;
+}
+
+/** A merge suggestion (ADR-0200) whose members are all still as the draft saw them. */
+export interface InboxMerge extends Omit<MergeSuggestion, "members" | "others"> {
+  readonly scopeName: string;
+  /** The Memories to merge, with their full text to compare with the draft. */
+  readonly members: readonly (MemorySummary & { readonly body: string })[];
+  /** Members of the theme the draft leaves out, still active. */
+  readonly others: readonly MemorySummary[];
 }
 
 export interface InboxParseError {
@@ -58,6 +70,7 @@ export type InboxConflict =
 export interface InboxItems {
   readonly rules: readonly InboxRule[];
   readonly instructions: readonly InboxInstruction[];
+  readonly merges: readonly InboxMerge[];
   readonly reviewDue: readonly MemorySummary[];
   readonly parseErrors: readonly InboxParseError[];
   readonly conflicts: readonly InboxConflict[];
@@ -75,10 +88,44 @@ function parseIdList(source: unknown): string[] {
   }
 }
 
+/**
+ * Open merge suggestions whose members are all active at the revision the draft read. One that
+ * went stale is left out; the next weekly pass drafts it again from the members as they are.
+ */
+function openMerges(
+  suggestions: readonly MergeSuggestion[],
+  accepting: Readonly<Record<string, string>>,
+  records: readonly MemoryRecord[],
+  lookups: Awaited<ReturnType<typeof summaryLookups>>
+): InboxMerge[] {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  const merges: InboxMerge[] = [];
+  for (const suggestion of suggestions) {
+    const members = suggestion.members.map((member) => byId.get(member.memoryId));
+    // A member an interrupted acceptance already archived counts, so the merge can be finished.
+    const merged = accepting[suggestion.id];
+    const current = members.every((record, position) => (record?.lifecycle === "active" &&
+      record.revisionId === suggestion.members[position]?.revisionId) ||
+      (merged !== undefined && record?.lifecycle === "archived" && record.memory?.successorMemoryId === merged));
+    if (!current) continue;
+    merges.push({
+      ...suggestion,
+      scopeName: suggestion.scope.kind === "global" ? "全局" : projectName(lookups.projects, suggestion.scope.projectId),
+      members: members.flatMap((record) => record === undefined ? [] : [{ ...memorySummary(record, lookups), body: record.memory?.body ?? "" }]),
+      others: suggestion.others.flatMap((member) => {
+        const record = byId.get(member.memoryId);
+        return record?.lifecycle === "active" ? [memorySummary(record, lookups)] : [];
+      })
+    });
+  }
+  return merges.sort((left, right) => left.suggestedAt.localeCompare(right.suggestedAt) || left.id.localeCompare(right.id));
+}
+
 async function collectInbox(context: DashboardContext): Promise<InboxItems> {
-  const [rules, instructionState, records, lookups] = await Promise.all([
+  const [rules, instructionState, mergeState, records, lookups] = await Promise.all([
     listRules({ runtimeRoot: context.runtimeRoot }),
     readInstructionSuggestions(context.runtimeRoot),
+    readMergeSuggestions(context.runtimeRoot),
     context.store.all(),
     summaryLookups(context)
   ]);
@@ -129,6 +176,7 @@ async function collectInbox(context: DashboardContext): Promise<InboxItems> {
       .filter((suggestion) => instructionState.dismissed[suggestion.memoryId] === undefined)
       .sort((left, right) => left.firstSuggestedAt.localeCompare(right.firstSuggestedAt) || left.memoryRef - right.memoryRef)
       .map((suggestion) => ({ ...suggestion, label: `M:${String(suggestion.memoryRef)}` })),
+    merges: openMerges(mergeState.suggestions, mergeState.accepting, records, lookups),
     reviewDue: records
       .filter((record) => record.lifecycle === "active" &&
         (record.memory?.validity.state === "review_due" || record.memory?.validity.state === "invalid"))
@@ -145,13 +193,14 @@ function counts(items: InboxItems) {
   const summary = {
     rules: items.rules.length,
     instructions: items.instructions.length,
+    merges: items.merges.length,
     reviewDue: items.reviewDue.length,
     parseErrors: items.parseErrors.length,
     conflicts: items.conflicts.length
   };
   // Rule suggestions are history: dreaming stopped proposing them on 2026-12-03 (ADR-0193) and the
   // user chose to leave the remaining ones as they are, so they are listed but do not raise the badge.
-  return { total: summary.instructions + summary.reviewDue + summary.parseErrors + summary.conflicts, ...summary };
+  return { total: summary.instructions + summary.merges + summary.reviewDue + summary.parseErrors + summary.conflicts, ...summary };
 }
 
 /** Maps "not found" from the operations to 404; other command errors stay 422. */
@@ -161,6 +210,9 @@ async function notFoundAs404<T>(work: () => Promise<T>): Promise<T> {
   } catch (error) {
     if (error instanceof MemStoreCommandError && (error.code === "suggestion_not_found" || error.code === "memory_not_found")) {
       throw new HttpError(404, error.code, error.message);
+    }
+    if (error instanceof MemStoreCommandError && error.code === "suggestion_stale") {
+      throw new HttpError(409, error.code, "这组记忆在起草之后有改动或被归档了，下次每周整理会按现在的内容重新起草。");
     }
     throw error;
   }
@@ -173,6 +225,14 @@ const acceptBodySchema = z.object({
 }).strict();
 
 const applyBodySchema = z.object({ apply: z.boolean() }).strict();
+
+/** Accepting a merge draft, optionally corrected by the user first. */
+const mergeAcceptBodySchema = z.object({
+  title: z.string().trim().min(1).max(60).optional(),
+  statement: z.string().trim().min(1, "statement must not be empty.").max(600).optional(),
+  detail: z.string().max(6_000).optional(),
+  apply: z.boolean()
+}).strict();
 
 function memoryReference(raw: string): number {
   const match = /^(?:M:)?([1-9][0-9]{0,9})$/u.exec(raw.trim());
@@ -245,6 +305,50 @@ export const routes: readonly Route[] = [
         effect: suggestion.state === "open"
           ? "The suggestion is marked dismissed; no Memory is written and dreaming does not suggest it again."
           : `The suggestion is already ${suggestion.state}; nothing changes.`
+      };
+    }
+  },
+  {
+    method: "POST",
+    pattern: "/api/merges/:id/accept",
+    name: "merges.accept",
+    handler: async (request, context) => {
+      const body = mergeAcceptBodySchema.parse(request.body);
+      const edits = {
+        ...(body.title === undefined ? {} : { title: body.title }),
+        ...(body.statement === undefined ? {} : { statement: body.statement }),
+        ...(body.detail === undefined ? {} : { detail: body.detail })
+      };
+      const result = await notFoundAs404(async () => {
+        try {
+          return await acceptMergeSuggestion({
+            runtimeRoot: context.runtimeRoot, vaultRoot: context.vaultRoot, id: request.params.id ?? "", now: context.now(), preview: !body.apply, edits
+          });
+        } catch (error) {
+          if (error instanceof SecretContentError) throw new HttpError(422, "secret_content", "内容像是密钥或密码，不能写入记忆。");
+          if (error instanceof VaultRevisionConflictError) {
+            throw new HttpError(409, "vault_conflict", "有一条记忆文件在合并时被改过（可能刚在 Obsidian 里编辑）。刷新页面后再试。");
+          }
+          throw error;
+        }
+      });
+      return { ...result, mergedLabel: result.merged?.memoryRef ?? null };
+    }
+  },
+  {
+    method: "POST",
+    pattern: "/api/merges/:id/dismiss",
+    name: "merges.dismiss",
+    handler: async (request, context) => {
+      const body = applyBodySchema.parse(request.body);
+      const id = request.params.id ?? "";
+      if (body.apply) return { dryRun: false, ...await notFoundAs404(() => dismissMergeSuggestion({ runtimeRoot: context.runtimeRoot, id, now: context.now() })) };
+      const suggestion = await notFoundAs404(() => readMergeSuggestion(context.runtimeRoot, id));
+      return {
+        dryRun: true,
+        id: suggestion.id,
+        members: suggestion.members.map((member) => `M:${String(member.memoryRef)}`),
+        effect: "The suggestion is closed and these Memories are never suggested for merging together again. Nothing is written to them."
       };
     }
   },

@@ -63,6 +63,22 @@ describe("semantic relations", () => {
     expect(result.neighbors["M:7"]?.slice(0, 2).map((entry) => entry.label).sort()).toEqual(["M:8", "M:9"]);
   });
 
+  test("two Human-authored rules never join a theme through each other", async () => {
+    // H:1, H:2 and H:3 are mutual neighbors (0.99 alike) but all Human-authored: short rules that
+    // share a phrasing. With one agent-derived Memory between them, only its own links count.
+    const rules = [
+      { label: "M:h1", hall: "global", human: true, vector: vector({ 0: 1, 1: 0.1 }) },
+      { label: "M:h2", hall: "global", human: true, vector: vector({ 0: 1, 2: 0.1 }) },
+      { label: "M:h3", hall: "global", human: true, vector: vector({ 0: 1, 3: 0.1 }) },
+      { label: "M:a1", hall: "alpha", human: false, vector: vector({ 5: 1, 6: 0.1 }) },
+      { label: "M:a2", hall: "alpha", human: false, vector: vector({ 5: 1, 7: 0.1 }) },
+      { label: "M:a3", hall: "alpha", human: true, vector: vector({ 5: 1, 8: 0.1 }) }
+    ];
+    const { vectors, nodes } = build(rules);
+    const result = await semanticRelations(vectors, dimensions, nodes);
+    expect(result.themes.map((theme) => [...theme.members].sort())).toEqual([["M:a1", "M:a2", "M:a3"]]);
+  });
+
   test("a pair that is similar but not each other's nearest neighbors is not a duplicate", async () => {
     // M:a is 0.96 like M:b and M:b is its nearest neighbor, but M:c, M:d and M:e are all nearer to M:b
     // (above 0.999), so M:a is outside M:b's top `duplicateRank` and the pair is not mutual.
@@ -91,7 +107,7 @@ describe("usage relations", () => {
     expect(hubs).toEqual([{ label: "M:1", partners: 2, count: 11 }]);
   });
 
-  test("dormant memories were never injected and are older than the cutoff, oldest first", () => {
+  test("dormant memories were never injected and are older than the cutoff, split by whether retrieval offered them", () => {
     const now = "2026-12-10T00:00:00.000Z";
     const day = (days: number): string => new Date(Date.parse(now) - days * 86_400_000).toISOString();
     const memories = new Map([
@@ -101,6 +117,10 @@ describe("usage relations", () => {
       ["d", { label: "M:4", ref: 4, createdAt: day(relationRules.dormantDays - 1), injections: { count: 0, lastAt: null } }],
       ["e", { label: "M:5", ref: 5, createdAt: null, injections: { count: 0, lastAt: null } }]
     ]);
-    expect(dormantOf(memories, now)).toEqual({ total: 2, labels: ["M:2", "M:1"] });
+    expect(dormantOf(memories, now, new Map())).toEqual({ total: 2, unseen: ["M:2", "M:1"], passedOver: [] });
+    const offered = new Map([["a", { jevRejected: 3, otherOmitted: 5 }], ["c", { jevRejected: 9, otherOmitted: 0 }]]);
+    expect(dormantOf(memories, now, offered)).toEqual({
+      total: 2, unseen: ["M:2"], passedOver: [{ label: "M:1", jevRejected: 3, otherOmitted: 5 }]
+    });
   });
 });

@@ -1,5 +1,5 @@
-// #/inbox — what needs the user: rule suggestions, instruction-file suggestions, memories due for review,
-// unreadable canonical files and conflicts. Sections render only when they have items.
+// #/inbox — what needs the user: rule suggestions, instruction-file suggestions, merge suggestions,
+// memories due for review, unreadable canonical files and conflicts. Sections render only when they have items.
 
 import { h } from "../lib/dom.js";
 import { CATEGORY_LABELS, ago, date, dateTime, label, num } from "../lib/format.js";
@@ -173,6 +173,82 @@ function instructionsSection(instructions, app) {
   });
 }
 
+// ---------- 合并建议 ----------
+
+/** The draft as it would be written: statement, then one line per further fact. */
+function draftBox(merge) {
+  const facts = merge.detail.split("\n").map((line) => line.replace(/^\s*[-*]\s*/, "").trim()).filter(Boolean);
+  return h("div", { class: "preview-box care-merge__draft" },
+    h("p", { class: "care-rule__text" }, merge.statement),
+    facts.length ? h("ul", { class: "care-merge__facts" }, facts.map((fact) => h("li", null, fact))) : null);
+}
+
+function mergeCard(merge, app) {
+  const path = (action) => `/api/merges/${encodeURIComponent(merge.id)}/${action}`;
+  const accept = () => {
+    // The draft is editable: a judge found about one draft in four needs a small fix (ADR-0200).
+    const fields = {
+      title: h("input", { class: "input", type: "text", maxlength: "60", value: merge.title, "aria-label": "话题名" }),
+      statement: h("textarea", { class: "textarea care-merge__edit", rows: "3", maxlength: "600", "aria-label": "核心陈述" }, merge.statement),
+      detail: h("textarea", { class: "textarea care-merge__edit", rows: "8", maxlength: "6000", "aria-label": "其余事实" }, merge.detail)
+    };
+    const edits = () => Object.fromEntries(Object.entries(fields)
+      .filter(([key, field]) => field.value.trim() !== String(merge[key] ?? "").trim())
+      .map(([key, field]) => [key, field.value]));
+    confirmAction({
+      title: `合并 ${merge.members.length} 条记忆`,
+      confirmLabel: "合并",
+      preview: () => app.api.post(path("accept"), { apply: false }),
+      describe: () => h("div", { class: "stack" },
+        h("p", null, `会在「${merge.scopeName}」写一条新记忆，然后归档 ${merge.members.map((member) => member.label).join("、")}。下面是草稿，可以先改再合并。`),
+        h("label", { class: "field" }, h("span", { class: "field__label" }, "话题名"), fields.title),
+        h("label", { class: "field" }, h("span", { class: "field__label" }, "核心陈述（会被直接注入）"), fields.statement),
+        h("label", { class: "field" }, h("span", { class: "field__label" }, "其余事实（每行一条，agent 需要时读全文）"), fields.detail),
+        h("p", { class: "muted small" }, "原来那几条只是归档：觉得合错了，归档这条新记忆、在原记忆的详情页恢复它们即可。")),
+      apply: () => app.api.post(path("accept"), { apply: true, ...edits() }),
+      onDone: (result) => {
+        done(app, `已合并为 ${result.mergedLabel ?? "新记忆"}`);
+      }
+    });
+  };
+  const dismiss = () => confirmAction({
+    title: "不合并这几条",
+    confirmLabel: "不合并",
+    danger: true,
+    preview: () => app.api.post(path("dismiss"), { apply: false }),
+    describe: (preview) => h("p", null, `以后不再建议合并 ${preview.members.join("、")}。记忆本身不变。`),
+    apply: () => app.api.post(path("dismiss"), { apply: true }),
+    onDone: () => done(app, "这几条不再建议合并")
+  });
+  return h("article", { class: "care-item" },
+    h("div", { class: "care-item__main" },
+      h("p", { class: "care-merge__title" }, h("strong", null, merge.title), h("span", { class: "muted small" }, ` · ${merge.scopeName} · ${num(merge.members.length)} 条合成 1 条`)),
+      draftBox(merge),
+      merge.reason ? h("p", { class: "muted small" }, merge.reason) : null,
+      h("details", { class: "care-merge__members" },
+        h("summary", null, `原来的 ${num(merge.members.length)} 条`),
+        h("ul", null, merge.members.map((member) => h("li", null,
+          memoryLink(app, member), " ",
+          member.title ? h("span", { class: "muted small" }, member.title) : null,
+          h("div", { class: "small care-merge__body" }, member.body || member.text))))),
+      merge.others.length ? h("p", { class: "muted small" }, "同一群里这几条和话题不同，保持原样：", merge.others.map((member) => [memoryLink(app, member), " "])) : null,
+      h("div", { class: "care-item__meta" },
+        h("span", { class: "mono small muted" }, merge.id),
+        h("span", { title: dateTime(merge.suggestedAt) }, `${ago(merge.suggestedAt)}提出`))),
+    h("div", { class: "care-item__actions" },
+      button("合并", accept, { small: true, variant: "primary" }),
+      button("不合并", dismiss, { small: true, variant: "danger" })));
+}
+
+function mergesSection(merges, app) {
+  return panel({
+    title: "合并建议",
+    hint: "同一个话题被 Dreaming 拆成了好几条，检索时互相挤占名额。每周起草一次合并稿；合并前请对照原文看看有没有丢信息。",
+    flush: true,
+    body: h("div", { class: "care-items" }, merges.map((merge) => mergeCard(merge, app)))
+  });
+}
+
 // ---------- 无法读取 / 冲突 ----------
 
 /** A canonical path relative to the Vault, as Obsidian shows it. */
@@ -229,18 +305,19 @@ function conflictsSection(conflicts, app) {
 export default async function render({ root, app }) {
   app.setTitle("待处理");
   await load(root, () => app.api.get("/api/inbox"), (inbox) => {
-    const total = inbox.rules.length + inbox.instructions.length + inbox.reviewDue.length + inbox.parseErrors.length + inbox.conflicts.length;
+    const total = inbox.rules.length + inbox.instructions.length + inbox.merges.length + inbox.reviewDue.length + inbox.parseErrors.length + inbox.conflicts.length;
     const needed = total - inbox.rules.length;
     app.setTitle("待处理", needed ? `${num(needed)} 项等你处理` : inbox.rules.length ? "没有必须处理的事" : "");
     if (!total) {
       return panel({ body: h("div", { class: "care-calm" },
         icon("check", "care-calm__icon"),
         empty("没有需要处理的事",
-          "全局指令建议在每晚 Dreaming 之后出现；待复核的记忆、无法读取的记忆文件和冲突一出现也会列在这里，侧栏的“待处理”会显示数量。")) });
+          "全局指令建议在每晚 Dreaming 之后出现，合并建议每周起草一次；待复核的记忆、无法读取的记忆文件和冲突一出现也会列在这里，侧栏的“待处理”会显示数量。")) });
     }
     return [
       inbox.rules.length ? rulesSection(inbox.rules, app) : null,
       inbox.instructions.length ? instructionsSection(inbox.instructions, app) : null,
+      inbox.merges.length ? mergesSection(inbox.merges, app) : null,
       inbox.reviewDue.length ? panel({
         title: "待复核的记忆",
         hint: "有效性被标为待复核或失效的在用记忆。打开核对后修订或归档。",

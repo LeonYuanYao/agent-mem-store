@@ -123,7 +123,7 @@ describe("inbox API", () => {
     // Conflicts stay body-free.
     expect(JSON.stringify(result.conflicts)).not.toContain("SECRET-BODY-TEXT");
 
-    expect(await summary()).toEqual({ total: 5, rules: 2, instructions: 1, reviewDue: 1, parseErrors: 1, conflicts: 2 });
+    expect(await summary()).toEqual({ total: 5, rules: 2, instructions: 1, merges: 0, reviewDue: 1, parseErrors: 1, conflicts: 2 });
   });
 
   test("accepting a rule previews without writing, then writes a Human-authored Memory", async () => {
@@ -184,7 +184,7 @@ describe("inbox API", () => {
     expect((await inbox()).instructions).toEqual([]);
     const state = await readInstructionSuggestions(fixture.runtimeRoot);
     expect(state.dismissed[fixture.memoryIds[0] ?? ""]).toBe(fixtureNow);
-    expect(await summary()).toEqual({ total: 4, rules: 0, instructions: 0, reviewDue: 1, parseErrors: 1, conflicts: 2 });
+    expect(await summary()).toEqual({ total: 4, rules: 0, instructions: 0, merges: 0, reviewDue: 1, parseErrors: 1, conflicts: 2 });
   });
 
   test("validates write requests and reports unknown items as 404", async () => {

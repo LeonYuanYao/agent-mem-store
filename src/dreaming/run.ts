@@ -8,6 +8,7 @@ import { Temporal } from "@js-temporal/polyfill";
 
 import { MemStoreCommandError } from "../contracts/envelope.js";
 import { refreshInstructionSuggestions } from "./instructions.js";
+import { refreshMergeSuggestions } from "./merges.js";
 import { openRuntimeDatabase } from "../runtime/database.js";
 import { cloneOf, sessionSourceBranches, type SourceBranch } from "./branches.js";
 import { resolveSkipRoots, skippedRoots, type DreamingConfiguration } from "./config.js";
@@ -869,6 +870,16 @@ async function stepRun(
             instruction_suggestions: refreshed.state.suggestions.length
           }));
           return `instruction suggestions ${refreshed.outcome}`;
+        }
+      }
+      // Themes of fragments that could be one Memory (ADR-0200): a weekly pass, one model call per step.
+      if (configuration.merge_suggestions) {
+        // Suggestions are optional: a local error (an unwritable state file) never holds up the report.
+        const refreshed = await refreshMergeSuggestions({ runtimeRoot, vaultRoot: request.vaultRoot, model: request.model, now })
+          .catch(() => undefined);
+        if (refreshed !== undefined && (refreshed.outcome === "judged" || refreshed.outcome === "failed")) {
+          advance(database, run, "report", now, addStats(run, { merge_suggestion_calls: 1, merge_suggestion_tokens: refreshed.usage?.tokens ?? 0 }));
+          return `merge suggestions ${refreshed.outcome}`;
         }
       }
       const timeZone = request.configuration.timezone;

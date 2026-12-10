@@ -111,7 +111,31 @@ describe("relations over an indexed fixture", () => {
     ];
     expect(mentioned.every((label) => activeLabels.has(label))).toBe(true);
     // Every fixture memory is younger than the dormant cutoff or has been injected.
-    expect(result.dormant).toEqual({ total: 0, labels: [] });
+    expect(result.dormant).toEqual({ total: 0, unseen: [], passedOver: [] });
+    expect(result.dismissedPairs).toBe(0);
+  });
+
+  test("a pair marked as not the same is hidden until restored, and neither memory changes", async () => {
+    const before = (await callDashboard(server, "/api/map/relations")).body.result as RelationsResult;
+    // Any two active memories will do: the route takes the pair as given.
+    const body = { a: "M:2", b: "M:3", kind: "duplicate" };
+    const preview = await callDashboard(server, "/api/map/relations/dismiss", { method: "POST", body: { ...body, apply: false } });
+    expect(preview.status, JSON.stringify(preview.body.error)).toBe(200);
+    expect(preview.body.result).toMatchObject({ dryRun: true, alreadyDismissed: false });
+    const applied = await callDashboard(server, "/api/map/relations/dismiss", { method: "POST", body: { ...body, apply: true } });
+    expect(applied.body.result).toMatchObject({ dryRun: false, dismissed: true });
+    const after = (await callDashboard(server, "/api/map/relations")).body.result as RelationsResult;
+    expect(after.dismissedPairs).toBe(1);
+    const has = (result: RelationsResult) => [...result.duplicates, ...result.echoes]
+      .some((pair) => [pair.a, pair.b].sort().join("-") === "M:2-M:3");
+    expect(has(after)).toBe(false);
+    expect((await callDashboard(server, "/api/map/relations/dismiss", { method: "POST", body: { a: "M:2", b: "M:2", kind: "echo", apply: true } })).status).toBe(400);
+
+    const restored = await callDashboard(server, "/api/map/relations/restore", { method: "POST", body: { apply: true } });
+    expect(restored.body.result).toEqual({ dryRun: false, restored: 1 });
+    const again = (await callDashboard(server, "/api/map/relations")).body.result as RelationsResult;
+    expect(again.dismissedPairs).toBe(0);
+    expect(has(again)).toBe(has(before));
   });
 });
 

@@ -13,6 +13,7 @@ Builds derived search snapshots, selects relevant memories and serves both expli
 - [recall.ts](recall.ts)
 - [packs.ts](packs.ts)
 - [foreground-runtime.ts](foreground-runtime.ts)
+- [index-vectors.ts](index-vectors.ts) — reads the active index revision's documents and vectors, read-only, for the dashboard and the merge suggestions.
 
 ## Flow and collaborators
 

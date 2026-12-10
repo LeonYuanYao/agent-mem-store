@@ -2,6 +2,7 @@
 
 import { dreamDigest } from "../dreaming/digest.js";
 import { dismissInstructionSuggestion, instructionSuggestionLines, readInstructionSuggestions, refreshInstructionSuggestions } from "../dreaming/instructions.js";
+import { dismissMergeSuggestion, mergeSuggestionLines, readMergeSuggestions, refreshMergeSuggestions } from "../dreaming/merges.js";
 import { acceptRule, dismissRule, listRules } from "../operations/rule-suggestions.js";
 import { recallSources } from "../retrieval/sources.js";
 import { fetchLarkDocument, rememberDocument } from "../operations/remember-document.js";
@@ -42,6 +43,7 @@ import {
   previewMemoryCategoryChange
 } from "../operations/memory-category.js";
 import { applyMemoryScopeChange, previewMemoryScopeChange } from "../operations/memory-scope.js";
+import { acceptMergeSuggestion } from "../operations/memory-merge.js";
 import { loadArchiveRetentionMonths } from "../lifecycle/archive-retention.js";
 import { prepareShadowEmbedding } from "../operations/embedding-install.js";
 import { migrateMemoryCategories } from "../operations/category-migration.js";
@@ -532,7 +534,7 @@ async function runRepair(arguments_: readonly string[]): Promise<unknown> {
 function writeResult(command: string, result: unknown, json: boolean): void {
   if (json) process.stdout.write(`${JSON.stringify(successEnvelope(command, result))}\n`);
   // The digest is a chat message: plain text unless --json.
-  else if (command === "dream.digest" || command === "instructions.list" || command === "rules.list") process.stdout.write(`${(result as { text: string }).text}\n`);
+  else if (command === "dream.digest" || command === "instructions.list" || command === "merges.list" || command === "rules.list") process.stdout.write(`${(result as { text: string }).text}\n`);
   else process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }
 
@@ -1150,6 +1152,40 @@ async function runOperations(arguments_: readonly string[]): Promise<{ command: 
         "", "写入后下次判断会自动消失；不需要的：`memstore instructions dismiss M:<id>`"].join("\n");
     return { command: "instructions.list", json: parsed.values.json,
       result: { judged_at: state.judgedAt ?? null, ...(outcome === undefined ? {} : { outcome }),
+        ...(state.failedAt === undefined ? {} : { failed_at: state.failedAt, failure: state.failure ?? "" }),
+        suggestions: state.suggestions, text } };
+  }
+  // Drafts of merging one topic's fragments into one Memory (ADR-0200).
+  if (command === "merges") {
+    const action = parsed.positionals[1];
+    if (action === "accept" || action === "dismiss") {
+      const id = parsed.positionals[2];
+      if (id === undefined) throw new MemStoreCommandError("suggestion_id_required", `merges ${action} requires the suggestion id shown by \`memstore merges\`.`);
+      return action === "accept"
+        ? { command: "merges.accept", json: parsed.values.json,
+            result: await acceptMergeSuggestion({ ...location, id, now, preview: parsed.values.preview }) }
+        : { command: "merges.dismiss", json: parsed.values.json, result: await dismissMergeSuggestion({ runtimeRoot: location.runtimeRoot, id, now }) };
+    }
+    if (action !== undefined) throw new MemStoreCommandError("unknown_command", "Use `memstore merges [--refresh]`, `memstore merges accept <id> [--preview]` or `memstore merges dismiss <id>`.");
+    let outcome: string | undefined;
+    if (parsed.values.refresh) {
+      const configuration = await readDreamingConfiguration(location.runtimeRoot);
+      const configured = await configuredWorkerAdapters(location.runtimeRoot, { includeEmbedding: false });
+      try {
+        const factory = configured.adapters?.dreamModel;
+        if (factory === undefined) throw new MemStoreCommandError("dream_model_unavailable", "Dreaming model is unavailable.");
+        outcome = (await refreshMergeSuggestions({ ...location, model: factory(configuration), now, force: true })).outcome;
+      } finally {
+        await configured.dispose();
+      }
+    }
+    const state = await readMergeSuggestions(location.runtimeRoot);
+    const text = state.suggestions.length === 0
+      ? `没有待处理的合并建议${state.cycleCompletedAt === undefined ? "（还没起草过；用 --refresh 立即起草）" : `（上次整理 ${state.cycleCompletedAt}）`}。`
+      : ["**合并建议**", ...mergeSuggestionLines(state.suggestions),
+        "", "看草稿：`memstore merges accept <id> --preview`；合并：`memstore merges accept <id>`；不合并：`memstore merges dismiss <id>`"].join("\n");
+    return { command: "merges.list", json: parsed.values.json,
+      result: { cycle_completed_at: state.cycleCompletedAt ?? null, ...(outcome === undefined ? {} : { outcome }),
         ...(state.failedAt === undefined ? {} : { failed_at: state.failedAt, failure: state.failure ?? "" }),
         suggestions: state.suggestions, text } };
   }
@@ -1791,6 +1827,7 @@ Learning:
   memstore dream apply RUN_ID|--from YYYY-MM-DD [--preview]
   memstore dream rollback [RUN_ID] [--apply]
   memstore instructions [--refresh] | instructions dismiss M:123
+  memstore merges [--refresh] | merges accept ID [--preview] | merges dismiss ID
   memstore rules [all] | rules accept ID [--text TEXT] [--scope project|global] | rules dismiss ID
       Rule suggestions left by dreaming runs before ADR-0193.
 
@@ -2023,7 +2060,7 @@ async function run(arguments_: readonly string[]): Promise<void> {
     }
     return;
   }
-  if (["archive", "restore", "rescope", "recategorize", "purge-memory", "doctor", "vault", "worker", "dream", "instructions", "rules", "review", "runtime", "portability", "purge", "shadow", "category", "quality"].includes(command) ||
+  if (["archive", "restore", "rescope", "recategorize", "purge-memory", "doctor", "vault", "worker", "dream", "instructions", "merges", "rules", "review", "runtime", "portability", "purge", "shadow", "category", "quality"].includes(command) ||
       (command === "operation" && arguments_[1] === "retry")) {
     const output = await runOperations(arguments_);
     writeResult(output.command, output.result, output.json);

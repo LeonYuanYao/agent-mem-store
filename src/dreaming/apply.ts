@@ -127,7 +127,7 @@ function detailOf(memory: CanonicalMemory): string {
   return memory.body.startsWith(statement) ? memory.body.slice(statement.length).trim() : "";
 }
 
-function representationsFor(text: string, revisionId: string, body = text): CanonicalMemory["representations"] {
+export function representationsFor(text: string, revisionId: string, body = text): CanonicalMemory["representations"] {
   const compact = assessExactCompact({ body: text, conditions: [], exclusions: [], preservedNegations: [] });
   const standard = assessExactCompact({ body, conditions: [], exclusions: [], preservedNegations: [] });
   return {

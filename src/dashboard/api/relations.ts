@@ -1,78 +1,67 @@
+import { z } from "zod";
+
+import {
+  emptySemanticRelations,
+  maximumSemanticMemories,
+  semanticRelations,
+  semanticRules,
+  type SemanticRelations,
+  type SimilarPair,
+  type Theme
+} from "../../quality/relations.js";
 import type { DashboardContext } from "../context.js";
-import type { Route } from "../http.js";
+import { HttpError, type Route } from "../http.js";
+import {
+  clearRelationDismissals,
+  dismissibleKinds,
+  dismissRelation,
+  pairKey,
+  readRelationDismissals
+} from "../relation-dismissals.js";
 import { memorySummary, summaryLookups, type MemorySummary } from "./shared.js";
 import { readActiveIndex, readVectors, vectorSetKey } from "./vectors.js";
 
 /**
- * Relationships between active Memories for the 3D palace (`GET /api/map/relations`),
- * all derived from data MemStore already keeps; nothing is written and no model is called:
+ * Relationships between active Memories for the 3D palace (`GET /api/map/relations`), all
+ * derived from data MemStore already keeps; no model is called (ADR-0199):
  *
- * - duplicates: near-identical embeddings that are each other's nearest neighbors;
- * - echoes: the same knowledge in two halls (a Project and Global, or two Projects);
- * - themes: groups of mutual semantic neighbors;
+ * - the semantic ones (similar pairs, echoes, themes, neighbors) from the retrieval index's
+ *   vectors, computed in [quality/relations.ts](../../quality/relations.ts);
  * - together: Memories automatic retrieval injected into the same user prompt;
  * - hubs: the Memories injected together with the most others;
- * - dormant: Memories never injected since they were written, a while ago.
+ * - dormant: Memories never injected since they were written, a while ago, split by whether
+ *   retrieval ever offered them (ADR-0200).
  *
- * Similarity thresholds are cosine similarities of the retrieval embeddings (multilingual E5,
- * where unrelated texts still score about 0.85), so every semantic rule also asks for mutual
- * nearest-neighbor rank: an absolute threshold alone links texts that share only their form.
+ * Pairs the user marked as not the same knowledge are left out (ADR-0200).
  */
 
 export const relationRules = {
-  /** Duplicates: at least this similar and within each other's top `duplicateRank` neighbors. */
-  duplicateSimilarity: 0.95,
-  duplicateRank: 3,
-  /** Echoes: different halls, at least this similar, mutual top `echoRank`; not both Human-authored. */
-  echoSimilarity: 0.92,
-  echoRank: 3,
-  /** Themes: connected components of mutual top-`themeRank` neighbors at least this similar. */
-  themeSimilarity: 0.925,
-  themeRank: 5,
-  themeMinimumSize: 3,
+  ...semanticRules,
   /** Together: injected into the same user prompt at least this many times. */
   togetherMinimum: 2,
   /** Dormant: never injected and written at least this many days ago. */
-  dormantDays: 30,
-  /** Nearest neighbors returned per Memory, for the selected Memory's links. */
-  neighborCount: 5
+  dormantDays: 30
 } as const;
 
-/** Above this many Memories the pairwise pass (n² dot products) is skipped. */
-const maximumSemanticMemories = 3_000;
-const keptNeighbors = 10;
-const themeLimit = 40;
+export { semanticRelations, type SemanticNode } from "../../quality/relations.js";
+
 const hubLimit = 8;
 const cacheTtlMilliseconds = 12 * 60 * 60 * 1000;
 
-export interface SemanticNode {
-  readonly label: string;
-  /** `global` or the Project ID. */
-  readonly hall: string;
-  readonly human: boolean;
+/** How often user-prompt retrieval offered a Memory and left it out. */
+export interface Omissions {
+  /** Jev scored it below its threshold. */
+  readonly jevRejected: number;
+  /** Local ranking or the budget left it out before or besides Jev. */
+  readonly otherOmitted: number;
 }
 
-export interface SimilarPair {
-  readonly a: string;
-  readonly b: string;
-  readonly similarity: number;
-}
-
-export interface Theme {
-  /** The member most similar to the others, which names the theme. */
-  readonly center: string;
-  readonly members: readonly string[];
-  /** How many halls the members live in. */
-  readonly halls: number;
-  /** Mean similarity of the members to the center. */
-  readonly cohesion: number;
-}
-
-export interface SemanticRelations {
-  readonly duplicates: readonly SimilarPair[];
-  readonly echoes: readonly SimilarPair[];
-  readonly themes: readonly Theme[];
-  readonly neighbors: Readonly<Record<string, readonly { readonly label: string; readonly similarity: number }[]>>;
+export interface Dormant {
+  readonly total: number;
+  /** Never among the candidates of any user prompt, oldest first. */
+  readonly unseen: readonly string[];
+  /** Among the candidates but never selected, most often offered first. */
+  readonly passedOver: readonly ({ readonly label: string } & Omissions)[];
 }
 
 export interface RelationsResult {
@@ -85,138 +74,11 @@ export interface RelationsResult {
   readonly themes: readonly Theme[];
   readonly together: readonly { readonly a: string; readonly b: string; readonly count: number; readonly crossHall: boolean }[];
   readonly hubs: readonly { readonly label: string; readonly partners: number; readonly count: number }[];
-  readonly dormant: { readonly total: number; readonly labels: readonly string[] };
+  readonly dormant: Dormant;
   readonly neighbors: SemanticRelations["neighbors"];
+  /** Similar pairs and echoes the user marked as not the same knowledge, now hidden. */
+  readonly dismissedPairs: number;
 }
-
-const round = (value: number): number => Math.round(value * 1000) / 1000;
-const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
-
-/**
- * The semantic relations of `nodes`, whose vectors are rows of `vectors` (unit length, as the
- * retrieval index stores them). Deterministic; yields to the event loop while it works.
- */
-export async function semanticRelations(
-  vectors: Float64Array,
-  dimensions: number,
-  nodes: readonly SemanticNode[]
-): Promise<SemanticRelations> {
-  const count = nodes.length;
-  // Each row keeps its `keptNeighbors` most similar others, most similar first.
-  const top: { index: number; similarity: number }[][] = nodes.map(() => []);
-  const offer = (row: number, index: number, similarity: number): void => {
-    const list = top[row] ?? [];
-    if (list.length === keptNeighbors && similarity <= (list.at(-1)?.similarity ?? -Infinity)) return;
-    let position = list.length;
-    while (position > 0 && (list[position - 1]?.similarity ?? -Infinity) < similarity) position -= 1;
-    list.splice(position, 0, { index, similarity });
-    if (list.length > keptNeighbors) list.pop();
-  };
-  const dot = (left: number, right: number): number => {
-    let sum = 0;
-    const leftBase = left * dimensions;
-    const rightBase = right * dimensions;
-    for (let column = 0; column < dimensions; column += 1) sum += (vectors[leftBase + column] ?? 0) * (vectors[rightBase + column] ?? 0);
-    return sum;
-  };
-  for (let left = 0; left < count; left += 1) {
-    for (let right = left + 1; right < count; right += 1) {
-      const similarity = dot(left, right);
-      offer(left, right, similarity);
-      offer(right, left, similarity);
-    }
-    if (left % 64 === 63) await yieldToEventLoop();
-  }
-  const rank = (row: number, index: number): number => (top[row] ?? []).findIndex((entry) => entry.index === index);
-  const mutual = (left: number, right: number, within: number): boolean => {
-    const leftRank = rank(left, right);
-    const rightRank = rank(right, left);
-    return leftRank >= 0 && leftRank < within && rightRank >= 0 && rightRank < within;
-  };
-  const label = (index: number): string => nodes[index]?.label ?? "";
-
-  const duplicates: SimilarPair[] = [];
-  const echoes: SimilarPair[] = [];
-  const seen = new Set<string>();
-  for (let row = 0; row < count; row += 1) {
-    for (const { index, similarity } of top[row] ?? []) {
-      const key = row < index ? `${String(row)}:${String(index)}` : `${String(index)}:${String(row)}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const [a, b] = row < index ? [row, index] : [index, row];
-      const pair = { a: label(a), b: label(b), similarity: round(similarity) };
-      if (similarity >= relationRules.duplicateSimilarity && mutual(a, b, relationRules.duplicateRank)) {
-        duplicates.push(pair);
-      } else if (
-        similarity >= relationRules.echoSimilarity && nodes[a]?.hall !== nodes[b]?.hall &&
-        !(nodes[a]?.human === true && nodes[b]?.human === true) && mutual(a, b, relationRules.echoRank)
-      ) {
-        echoes.push(pair);
-      }
-    }
-  }
-  const bySimilarity = (left: SimilarPair, right: SimilarPair): number =>
-    right.similarity - left.similarity || left.a.localeCompare(right.a) || left.b.localeCompare(right.b);
-  duplicates.sort(bySimilarity);
-  echoes.sort(bySimilarity);
-
-  const parent = nodes.map((_, index) => index);
-  const find = (index: number): number => {
-    let root = index;
-    while (parent[root] !== root) root = parent[root] ?? root;
-    while (parent[index] !== root) {
-      const next = parent[index] ?? root;
-      parent[index] = root;
-      index = next;
-    }
-    return root;
-  };
-  for (let row = 0; row < count; row += 1) {
-    for (const { index, similarity } of (top[row] ?? []).slice(0, relationRules.themeRank)) {
-      if (similarity < relationRules.themeSimilarity || !mutual(row, index, relationRules.themeRank)) continue;
-      const rootRow = find(row);
-      const rootIndex = find(index);
-      if (rootRow !== rootIndex) parent[Math.max(rootRow, rootIndex)] = Math.min(rootRow, rootIndex);
-    }
-  }
-  const components = new Map<number, number[]>();
-  for (let row = 0; row < count; row += 1) {
-    const root = find(row);
-    const members = components.get(root) ?? [];
-    members.push(row);
-    components.set(root, members);
-  }
-  const themes: Theme[] = [];
-  for (const members of components.values()) {
-    if (members.length < relationRules.themeMinimumSize) continue;
-    let center = members[0] ?? 0;
-    let best = -Infinity;
-    for (const candidate of members) {
-      let total = 0;
-      for (const other of members) if (other !== candidate) total += dot(candidate, other);
-      if (total > best) {
-        best = total;
-        center = candidate;
-      }
-    }
-    themes.push({
-      center: label(center),
-      members: [center, ...members.filter((member) => member !== center)].map(label),
-      halls: new Set(members.map((member) => nodes[member]?.hall)).size,
-      cohesion: round(best / (members.length - 1))
-    });
-  }
-  themes.sort((left, right) => right.members.length - left.members.length || right.cohesion - left.cohesion || left.center.localeCompare(right.center));
-
-  const neighbors: Record<string, { label: string; similarity: number }[]> = {};
-  for (let row = 0; row < count; row += 1) {
-    neighbors[label(row)] = (top[row] ?? []).slice(0, relationRules.neighborCount)
-      .map((entry) => ({ label: label(entry.index), similarity: round(entry.similarity) }));
-  }
-  return { duplicates, echoes, themes: themes.slice(0, themeLimit), neighbors };
-}
-
-const emptySemantic: SemanticRelations = { duplicates: [], echoes: [], themes: [], neighbors: {} };
 
 /** Semantic relations depend only on the index revision and the Memories in it; they survive the cache clear after writes. */
 const semanticCache = new WeakMap<DashboardContext, { readonly key: string; readonly expiresAt: number; readonly value: Promise<SemanticRelations> }>();
@@ -230,11 +92,11 @@ async function semanticPart(
   active: ReadonlyMap<string, MemorySummary>
 ): Promise<{ readonly indexRevisionId: string | null; readonly unavailable: RelationsResult["semanticUnavailable"]; readonly relations: SemanticRelations }> {
   const index = await readActiveIndex(context);
-  if (index === undefined) return { indexRevisionId: null, unavailable: "no_active_index", relations: emptySemantic };
+  if (index === undefined) return { indexRevisionId: null, unavailable: "no_active_index", relations: emptySemanticRelations };
   const documents = index.documents.filter((document) => active.has(document.memoryId));
-  if (documents.length === 0) return { indexRevisionId: index.indexRevisionId, unavailable: "no_indexed_memories", relations: emptySemantic };
+  if (documents.length === 0) return { indexRevisionId: index.indexRevisionId, unavailable: "no_indexed_memories", relations: emptySemanticRelations };
   if (documents.length > maximumSemanticMemories) {
-    return { indexRevisionId: index.indexRevisionId, unavailable: "too_many_memories", relations: emptySemantic };
+    return { indexRevisionId: index.indexRevisionId, unavailable: "too_many_memories", relations: emptySemanticRelations };
   }
   const nodes = documents.map((document) => {
     const memory = active.get(document.memoryId);
@@ -255,7 +117,7 @@ async function semanticPart(
   try {
     return { indexRevisionId: index.indexRevisionId, unavailable: null, relations: await value };
   } catch {
-    return { indexRevisionId: index.indexRevisionId, unavailable: "index_files_unreadable", relations: emptySemantic };
+    return { indexRevisionId: index.indexRevisionId, unavailable: "index_files_unreadable", relations: emptySemanticRelations };
   }
 }
 
@@ -301,37 +163,91 @@ export function hubsOf(together: RelationsResult["together"]): RelationsResult["
     .slice(0, hubLimit);
 }
 
-/** Memories never injected and written at least `dormantDays` ago, oldest first. */
-export function dormantOf(
-  active: ReadonlyMap<string, Pick<MemorySummary, "label" | "createdAt" | "ref" | "injections">>,
-  now: string
-): RelationsResult["dormant"] {
+type DormantCandidate = Pick<MemorySummary, "label" | "createdAt" | "ref" | "injections">;
+
+/** Memories never injected and written at least `dormantDays` ago, keyed like `active`, oldest first. */
+export function dormantIds(active: ReadonlyMap<string, DormantCandidate>, now: string): string[] {
   const cutoff = Date.parse(now) - relationRules.dormantDays * 86_400_000;
-  const labels = [...active.values()]
-    .filter((memory) => memory.injections.count === 0 && memory.createdAt !== null && Date.parse(memory.createdAt) <= cutoff)
-    .sort((left, right) => (left.createdAt ?? "").localeCompare(right.createdAt ?? "") || (left.ref ?? 0) - (right.ref ?? 0))
-    .map((memory) => memory.label);
-  return { total: labels.length, labels };
+  return [...active.entries()]
+    .filter(([, memory]) => memory.injections.count === 0 && memory.createdAt !== null && Date.parse(memory.createdAt) <= cutoff)
+    .sort(([, left], [, right]) => (left.createdAt ?? "").localeCompare(right.createdAt ?? "") || (left.ref ?? 0) - (right.ref ?? 0))
+    .map(([id]) => id);
+}
+
+/**
+ * Dormant Memories split by whether user-prompt retrieval ever offered them: one never offered
+ * may be worded so that no prompt finds it; one offered and always left out was judged
+ * irrelevant every time, which says more about its value (or about Jev) than about its wording.
+ */
+export function dormantOf(
+  active: ReadonlyMap<string, DormantCandidate>,
+  now: string,
+  omissions: ReadonlyMap<string, Omissions>
+): Dormant {
+  const ids = dormantIds(active, now);
+  const unseen: string[] = [];
+  const passedOver: ({ label: string } & Omissions)[] = [];
+  for (const id of ids) {
+    const label = active.get(id)?.label ?? id;
+    const omitted = omissions.get(id);
+    if (omitted === undefined || omitted.jevRejected + omitted.otherOmitted === 0) unseen.push(label);
+    else passedOver.push({ label, ...omitted });
+  }
+  passedOver.sort((left, right) => right.jevRejected + right.otherOmitted - (left.jevRejected + left.otherOmitted) || left.label.localeCompare(right.label));
+  return { total: ids.length, unseen, passedOver };
+}
+
+/** How often user-prompt retrieval offered each of `memoryIds` and left it out. */
+async function omissionsOf(context: DashboardContext, memoryIds: readonly string[]): Promise<Map<string, Omissions>> {
+  if (memoryIds.length === 0) return new Map();
+  const rows = await context.read((database) => database.prepare(
+    `SELECT item.memory_id AS memory_id,
+            SUM(CASE WHEN item.omission_reason = 'jev_below_threshold' THEN 1 ELSE 0 END) AS jev,
+            SUM(CASE WHEN item.omission_reason = 'jev_below_threshold' THEN 0 ELSE 1 END) AS other
+     FROM retrieval_receipt_items AS item
+     JOIN retrieval_receipts AS receipt ON receipt.receipt_id = item.receipt_id
+     WHERE receipt.caller_kind = 'user_prompt' AND item.outcome = 'omitted'
+       AND item.memory_id IN (SELECT value FROM json_each(?))
+     GROUP BY item.memory_id`
+  ).all(JSON.stringify(memoryIds)));
+  return new Map(rows.map((row) => [String(row.memory_id), { jevRejected: Number(row.jev), otherOmitted: Number(row.other) }]));
 }
 
 async function relations(context: DashboardContext): Promise<RelationsResult> {
-  const [records, lookups] = await Promise.all([context.store.all(), summaryLookups(context)]);
+  const [records, lookups, dismissals] = await Promise.all([context.store.all(), summaryLookups(context), readRelationDismissals(context.runtimeRoot)]);
   const active = new Map<string, MemorySummary>();
   for (const record of records) if (record.lifecycle === "active") active.set(record.id, memorySummary(record, lookups));
-  const [semantic, together] = await Promise.all([semanticPart(context, active), injectedTogether(context, active)]);
+  const idOf = new Map([...active.entries()].map(([id, memory]) => [memory.label, id]));
+  const kept = (pair: SimilarPair): boolean =>
+    dismissals.pairs[pairKey(idOf.get(pair.a) ?? pair.a, idOf.get(pair.b) ?? pair.b)] === undefined;
+  const [semantic, together, omissions] = await Promise.all([
+    semanticPart(context, active),
+    injectedTogether(context, active),
+    omissionsOf(context, dormantIds(active, context.now()))
+  ]);
   return {
     rules: relationRules,
     indexRevisionId: semantic.indexRevisionId,
     semanticUnavailable: semantic.unavailable,
-    duplicates: semantic.relations.duplicates,
-    echoes: semantic.relations.echoes,
+    duplicates: semantic.relations.duplicates.filter(kept),
+    echoes: semantic.relations.echoes.filter(kept),
     themes: semantic.relations.themes,
     together,
     hubs: hubsOf(together),
-    dormant: dormantOf(active, context.now()),
-    neighbors: semantic.relations.neighbors
+    dormant: dormantOf(active, context.now(), omissions),
+    neighbors: semantic.relations.neighbors,
+    dismissedPairs: Object.keys(dismissals.pairs).length
   };
 }
+
+const dismissBodySchema = z.object({
+  a: z.string().min(1).max(64),
+  b: z.string().min(1).max(64),
+  kind: z.enum(dismissibleKinds),
+  apply: z.boolean()
+}).strict();
+
+const applyBodySchema = z.object({ apply: z.boolean() }).strict();
 
 export const routes: readonly Route[] = [
   {
@@ -339,5 +255,36 @@ export const routes: readonly Route[] = [
     pattern: "/api/map/relations",
     name: "map.relations",
     handler: (_request, context) => context.cached("map.relations", 30_000, () => relations(context))
+  },
+  {
+    method: "POST",
+    pattern: "/api/map/relations/dismiss",
+    name: "map.relations.dismiss",
+    handler: async (request, context) => {
+      const body = dismissBodySchema.parse(request.body);
+      const [left, right] = await Promise.all([context.store.get(body.a), context.store.get(body.b)]);
+      if (left.id === right.id) throw new HttpError(400, "invalid_request", "A pair needs two different Memories.");
+      if (body.apply) {
+        const dismissed = await dismissRelation({ runtimeRoot: context.runtimeRoot, left: left.id, right: right.id, kind: body.kind, now: context.now() });
+        return { dryRun: false, a: left.label, b: right.label, kind: body.kind, dismissed };
+      }
+      const state = await readRelationDismissals(context.runtimeRoot);
+      const already = state.pairs[pairKey(left.id, right.id)] !== undefined;
+      return {
+        dryRun: true, a: left.label, b: right.label, kind: body.kind, alreadyDismissed: already,
+        effect: already ? "This pair is already hidden; nothing changes."
+          : "The pair is no longer shown as similar or as an echo. Neither Memory changes."
+      };
+    }
+  },
+  {
+    method: "POST",
+    pattern: "/api/map/relations/restore",
+    name: "map.relations.restore",
+    handler: async (request, context) => {
+      const body = applyBodySchema.parse(request.body);
+      if (body.apply) return { dryRun: false, restored: await clearRelationDismissals(context.runtimeRoot) };
+      return { dryRun: true, hidden: Object.keys((await readRelationDismissals(context.runtimeRoot)).pairs).length };
+    }
   }
 ];

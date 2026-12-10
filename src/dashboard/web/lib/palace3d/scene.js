@@ -40,8 +40,10 @@ function colorOf(name) {
 /**
  * container: an empty element sized by CSS. rooms: the floor plan's rooms.
  * handlers: { onHover(memory | null, event), onSelect(label | null), onOpen(label), onHall(hall) }.
+ * options.view: a camera view to start from (as `view` returns) instead of the default, without
+ * the blocks rising; for a reload after a change.
  */
-export function createPalaceScene(container, rooms, handlers = {}) {
+export function createPalaceScene(container, rooms, handlers = {}, options = {}) {
   const layout = palaceLayout(rooms);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -147,7 +149,7 @@ export function createPalaceScene(container, rooms, handlers = {}) {
   const up = new THREE.Vector3(0, 1, 0);
   const position = new THREE.Vector3();
   const scale = new THREE.Vector3();
-  let growth = reduced ? 1 : 0;
+  let growth = reduced || options.view ? 1 : 0;
 
   function placeTiles() {
     labels.forEach((label, index) => {
@@ -327,7 +329,7 @@ export function createPalaceScene(container, rooms, handlers = {}) {
   let size = { width: 0, height: 0 };
   let introStart = null;
   const controls = orbitControls(camera, canvas, {
-    view: home,
+    view: options.view ? { ...home, ...options.view } : home,
     minDistance: 3,
     maxDistance: extent * 6,
     panLimit: extent * 1.3,
@@ -474,6 +476,10 @@ export function createPalaceScene(container, rooms, handlers = {}) {
       invalidate();
     },
     frame: frameLabels,
+    /** The camera's current goal, to start a rebuilt scene from. */
+    get view() {
+      return controls.view;
+    },
     reset() {
       controls.set(home);
     },

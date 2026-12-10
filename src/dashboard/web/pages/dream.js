@@ -43,7 +43,8 @@ const STAT_LABELS = {
   apply_calls: "写入调用", apply_tokens: "写入 tokens", apply_written: "新写入", apply_revised: "修订", apply_observed: "再次观察到",
   apply_duplicate_human: "与用户手写重复", apply_failed: "写入失败", apply_suggested: "作为建议",
   documented_for_some_agents: "只对部分 Agent 有文档", instruction_calls: "指令建议调用", instruction_tokens: "指令建议 tokens",
-  instruction_suggestions: "指令建议", errors: "失败次数", created: "新写入", updated: "修订"
+  instruction_suggestions: "指令建议", merge_suggestion_calls: "合并建议调用", merge_suggestion_tokens: "合并建议 tokens",
+  errors: "失败次数", created: "新写入", updated: "修订"
 };
 
 const LONG_REPORT = 2_400;
