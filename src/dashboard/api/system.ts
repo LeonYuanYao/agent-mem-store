@@ -120,7 +120,8 @@ export interface ConfigEntry {
 const configAllowlist: readonly { readonly section: string; readonly keys: readonly string[]; readonly defaults: Readonly<Record<string, unknown>> }[] = [
   {
     section: "dreaming",
-    keys: ["enabled", "mode", "hour", "timezone", "model", "judge_model", "appraise", "recent_work", "instruction_suggestions", "catch_all_projects"],
+    keys: ["enabled", "mode", "hour", "timezone", "model", "judge_model", "appraise", "recent_work", "instruction_suggestions", "merge_suggestions", "merge_auto",
+      "merge_check_model", "catch_all_projects"],
     defaults: defaultDreamingConfiguration
   },
   {

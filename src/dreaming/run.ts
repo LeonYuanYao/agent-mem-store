@@ -8,7 +8,7 @@ import { Temporal } from "@js-temporal/polyfill";
 
 import { MemStoreCommandError } from "../contracts/envelope.js";
 import { refreshInstructionSuggestions } from "./instructions.js";
-import { refreshMergeSuggestions } from "./merges.js";
+import { checkMergeSuggestions, refreshMergeSuggestions } from "./merges.js";
 import { openRuntimeDatabase } from "../runtime/database.js";
 import { cloneOf, sessionSourceBranches, type SourceBranch } from "./branches.js";
 import { resolveSkipRoots, skippedRoots, type DreamingConfiguration } from "./config.js";
@@ -21,6 +21,7 @@ import { dreamsDirectoryName, overviewFileName, writeDreamOverview, writeDreamRe
 import { readSessionStream, userWordsFor } from "./stream.js";
 import { applyBatch, applyBatchSize, loadApplyItems, statementKey, type ApplyItem, type ApplyOutcome } from "./apply.js";
 import { applyMemoryLifecycleChange } from "../operations/memory-lifecycle.js";
+import { autoAcceptMergeSuggestions } from "../operations/memory-merge.js";
 import { isCatchAllRoot, relevantRepositories, tierOf, retiredEvidence } from "./tier.js";
 import { routePath } from "./repo-map.js";
 
@@ -880,6 +881,21 @@ async function stepRun(
         if (refreshed !== undefined && (refreshed.outcome === "judged" || refreshed.outcome === "failed")) {
           advance(database, run, "report", now, addStats(run, { merge_suggestion_calls: 1, merge_suggestion_tokens: refreshed.usage?.tokens ?? 0 }));
           return `merge suggestions ${refreshed.outcome}`;
+        }
+        // Automatic merging (ADR-0201): check or revise open drafts, one model call per step, then
+        // merge those that passed. Every night, so a draft left waiting by a failure is seen again.
+        if (configuration.merge_auto) {
+          const checked = await checkMergeSuggestions({ runtimeRoot, vaultRoot: request.vaultRoot, model: request.model, now })
+            .catch(() => undefined);
+          if (checked !== undefined && (checked.outcome === "checked" || checked.outcome === "revised" || checked.outcome === "failed")) {
+            advance(database, run, "report", now, addStats(run, { merge_check_calls: 1, merge_check_tokens: checked.usage?.tokens ?? 0 }));
+            return `merge check ${checked.outcome}`;
+          }
+          const merged = await autoAcceptMergeSuggestions({ runtimeRoot, vaultRoot: request.vaultRoot, now }).catch(() => undefined);
+          if (merged !== undefined && merged.merged.length > 0) {
+            advance(database, run, "report", now, addStats(run, { merge_auto_merged: merged.merged.length }));
+            return `merged ${String(merged.merged.length)}`;
+          }
         }
       }
       const timeZone = request.configuration.timezone;

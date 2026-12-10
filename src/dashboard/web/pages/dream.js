@@ -44,6 +44,7 @@ const STAT_LABELS = {
   apply_duplicate_human: "与用户手写重复", apply_failed: "写入失败", apply_suggested: "作为建议",
   documented_for_some_agents: "只对部分 Agent 有文档", instruction_calls: "指令建议调用", instruction_tokens: "指令建议 tokens",
   instruction_suggestions: "指令建议", merge_suggestion_calls: "合并建议调用", merge_suggestion_tokens: "合并建议 tokens",
+  merge_check_calls: "合并核对调用", merge_check_tokens: "合并核对 tokens", merge_auto_merged: "自动合并",
   errors: "失败次数", created: "新写入", updated: "修订"
 };
 

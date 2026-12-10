@@ -70,6 +70,7 @@ function archiveReason(reason) {
   if (reason.startsWith("manual:")) return { how: "手动归档", why: text(reason.slice(7)) };
   if (reason.startsWith("rescoped:")) return { how: "改作用域时归档", why: text(reason.slice(9)) };
   if (reason.startsWith("merged:")) return { how: "合并时归档", why: "和同一话题的几条一起并成了一条新记忆" };
+  if (reason.startsWith("merge_undone:")) return { how: "撤销合并时归档", why: "合并被撤销，原来的几条已恢复" };
   if (reason === "explicit_human_successor") return { how: "归档", why: "被用户写的新版本取代" };
   if (reason === "superseded") return { how: "归档", why: "被更新的记忆取代" };
   return { how: "归档", why: reason };

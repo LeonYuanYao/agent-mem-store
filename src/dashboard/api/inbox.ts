@@ -6,9 +6,13 @@ import {
   readInstructionSuggestions,
   type InstructionSuggestion
 } from "../../dreaming/instructions.js";
-import { dismissMergeSuggestion, readMergeSuggestion, readMergeSuggestions, type MergeSuggestion } from "../../dreaming/merges.js";
+import { readDreamingConfiguration } from "../../dreaming/config.js";
+import {
+  dismissMergeSuggestion, overlapsDeclined, readMergeSuggestion, readMergeSuggestions, type MergeSuggestion, type MergeSuggestionState
+} from "../../dreaming/merges.js";
+import { safetyImportanceTag } from "../../memories/categories.js";
 import { findRuleSuggestion, type RuleSuggestion } from "../../dreaming/suggestions.js";
-import { acceptMergeSuggestion } from "../../operations/memory-merge.js";
+import { acceptMergeSuggestion, undoMergeSuggestion } from "../../operations/memory-merge.js";
 import { SecretContentError, VaultRevisionConflictError } from "../../vault/index.js";
 import { acceptRule, dismissRule, listRules } from "../../operations/rule-suggestions.js";
 import type { DashboardContext } from "../context.js";
@@ -33,6 +37,15 @@ export interface InboxMerge extends Omit<MergeSuggestion, "members" | "others"> 
   readonly members: readonly (MemorySummary & { readonly body: string })[];
   /** Members of the theme the draft leaves out, still active. */
   readonly others: readonly MemorySummary[];
+  /**
+   * Where automatic merging (ADR-0201) stands: "off" when it is turned off; "checking" until the
+   * check has run; "revising" after a first failed check; "queued" when it passed and the next run
+   * merges it; "safety" when it passed but a member is safety-marked; "declined" when it passed but
+   * shares members with a merge the user declined or undid; "failed" when it failed for good;
+   * "interrupted" when an acceptance started and did not finish. Only "checking", "revising" and
+   * "queued" are still the check's; the rest wait for the user.
+   */
+  readonly auto: "off" | "checking" | "revising" | "queued" | "safety" | "declined" | "failed" | "interrupted";
 }
 
 export interface InboxParseError {
@@ -93,12 +106,13 @@ function parseIdList(source: unknown): string[] {
  * went stale is left out; the next weekly pass drafts it again from the members as they are.
  */
 function openMerges(
-  suggestions: readonly MergeSuggestion[],
-  accepting: Readonly<Record<string, string>>,
+  state: MergeSuggestionState,
   records: readonly MemoryRecord[],
-  lookups: Awaited<ReturnType<typeof summaryLookups>>
+  lookups: Awaited<ReturnType<typeof summaryLookups>>,
+  automatic: boolean
 ): InboxMerge[] {
   const byId = new Map(records.map((record) => [record.id, record]));
+  const { suggestions, accepting } = state;
   const merges: InboxMerge[] = [];
   for (const suggestion of suggestions) {
     const members = suggestion.members.map((member) => byId.get(member.memoryId));
@@ -108,8 +122,16 @@ function openMerges(
       record.revisionId === suggestion.members[position]?.revisionId) ||
       (merged !== undefined && record?.lifecycle === "archived" && record.memory?.successorMemoryId === merged));
     if (!current) continue;
+    const check = suggestion.check;
+    const safety = members.some((record) => record?.memory?.importanceTags.includes(safetyImportanceTag) === true);
+    const auto: InboxMerge["auto"] = !automatic ? "off"
+      : merged !== undefined ? "interrupted"
+      : check === undefined ? "checking"
+      : check.pass ? safety ? "safety" : overlapsDeclined(state, suggestion.members.map((member) => member.memoryId)) ? "declined" : "queued"
+      : check.round === 1 && check.sameTopic ? "revising" : "failed";
     merges.push({
       ...suggestion,
+      auto,
       scopeName: suggestion.scope.kind === "global" ? "全局" : projectName(lookups.projects, suggestion.scope.projectId),
       members: members.flatMap((record) => record === undefined ? [] : [{ ...memorySummary(record, lookups), body: record.memory?.body ?? "" }]),
       others: suggestion.others.flatMap((member) => {
@@ -122,12 +144,13 @@ function openMerges(
 }
 
 async function collectInbox(context: DashboardContext): Promise<InboxItems> {
-  const [rules, instructionState, mergeState, records, lookups] = await Promise.all([
+  const [rules, instructionState, mergeState, records, lookups, dreaming] = await Promise.all([
     listRules({ runtimeRoot: context.runtimeRoot }),
     readInstructionSuggestions(context.runtimeRoot),
     readMergeSuggestions(context.runtimeRoot),
     context.store.all(),
-    summaryLookups(context)
+    summaryLookups(context),
+    readDreamingConfiguration(context.runtimeRoot).catch(() => undefined)
   ]);
   const labels = new Map(records.map((record) => [record.id, record.label]));
   const link = (id: string): MemoryLink => ({ id, label: labels.get(id) ?? id });
@@ -176,7 +199,8 @@ async function collectInbox(context: DashboardContext): Promise<InboxItems> {
       .filter((suggestion) => instructionState.dismissed[suggestion.memoryId] === undefined)
       .sort((left, right) => left.firstSuggestedAt.localeCompare(right.firstSuggestedAt) || left.memoryRef - right.memoryRef)
       .map((suggestion) => ({ ...suggestion, label: `M:${String(suggestion.memoryRef)}` })),
-    merges: openMerges(mergeState.suggestions, mergeState.accepting, records, lookups),
+    merges: openMerges(mergeState, records, lookups,
+      dreaming?.enabled === true && dreaming.merge_suggestions && dreaming.merge_auto),
     reviewDue: records
       .filter((record) => record.lifecycle === "active" &&
         (record.memory?.validity.state === "review_due" || record.memory?.validity.state === "invalid"))
@@ -189,11 +213,15 @@ async function collectInbox(context: DashboardContext): Promise<InboxItems> {
   };
 }
 
+/** Drafts the automatic check is still handling (ADR-0201). */
+export const mergeStillAutomatic: ReadonlySet<InboxMerge["auto"]> = new Set(["checking", "revising", "queued"]);
+
 function counts(items: InboxItems) {
   const summary = {
     rules: items.rules.length,
     instructions: items.instructions.length,
-    merges: items.merges.length,
+    // A draft the automatic check is still handling is not the user's to do yet (ADR-0201).
+    merges: items.merges.filter((merge) => !mergeStillAutomatic.has(merge.auto)).length,
     reviewDue: items.reviewDue.length,
     parseErrors: items.parseErrors.length,
     conflicts: items.conflicts.length
@@ -211,6 +239,7 @@ async function notFoundAs404<T>(work: () => Promise<T>): Promise<T> {
     if (error instanceof MemStoreCommandError && (error.code === "suggestion_not_found" || error.code === "memory_not_found")) {
       throw new HttpError(404, error.code, error.message);
     }
+    if (error instanceof MemStoreCommandError && error.code === "undo_unavailable") throw new HttpError(409, error.code, error.message);
     if (error instanceof MemStoreCommandError && error.code === "suggestion_stale") {
       throw new HttpError(409, error.code, "这组记忆在起草之后有改动或被归档了，下次每周整理会按现在的内容重新起草。");
     }
@@ -350,6 +379,26 @@ export const routes: readonly Route[] = [
         members: suggestion.members.map((member) => `M:${String(member.memoryRef)}`),
         effect: "The suggestion is closed and these Memories are never suggested for merging together again. Nothing is written to them."
       };
+    }
+  },
+  {
+    method: "POST",
+    pattern: "/api/merges/:id/undo",
+    name: "merges.undo",
+    handler: async (request, context) => {
+      const body = applyBodySchema.parse(request.body);
+      return await notFoundAs404(async () => {
+        try {
+          return await undoMergeSuggestion({
+            runtimeRoot: context.runtimeRoot, vaultRoot: context.vaultRoot, id: request.params.id ?? "", now: context.now(), preview: !body.apply
+          });
+        } catch (error) {
+          if (error instanceof VaultRevisionConflictError) {
+            throw new HttpError(409, "vault_conflict", "有一条记忆文件在撤销时被改过（可能刚在 Obsidian 里编辑）。刷新页面后再试。");
+          }
+          throw error;
+        }
+      });
     }
   },
   {

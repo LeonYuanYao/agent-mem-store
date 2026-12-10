@@ -321,10 +321,13 @@ MemStore 不会改这些文件。`memstore instructions [--refresh]` 查看建�
 
 **合并同一话题的碎片。** dreaming 一条事实写一条记忆，同一个话题常被拆成好几条，注入时互相挤占名额。
 每周一次，模型查看「同一个厅里全是 dreaming 记忆」的主题群，判断哪些成员是同一个话题，并起草合并后的记忆：
-一句会被注入的核心陈述，加上其余事实。你在 dashboard 的「待处理」里接受草稿（可以先改）或运行
-`memstore merges accept <id>` 之前，什么都不会变；接受后写入合并的新记忆，原来几条归档并指向它，恢复它们即可撤销。
-`memstore merges [--refresh]` 查看草稿（或立即起草），`memstore merges dismiss <id>` 让这几条不再被建议合并，
-`merge_suggestions = false` 关闭这个功能。
+一句会被注入的核心陈述，加上其余事实。随后逐份核对：原文里的端口、参数、路径和标识符必须原样出现在草稿里，
+另一个模型（`merge_check_model`，默认 `gpt-6.2-sol`）对照原文检查有没有漏、有没有多、有没有把适用范围说宽。
+没通过的改一稿再核对。通过的直接合并（每周最多 10 组；有安全类成员的不自动合并）：写入合并的新记忆，原来几条归档并指向它。
+其余的连同核对意见留在 dashboard 的「待处理」，你可以先改再合并，或运行 `memstore merges accept <id>`。
+每次合并都列在总览「最近整理」里，可以点「撤销」，或运行 `memstore merges undo <id>`：恢复原来几条、归档合并出的新记忆。
+`memstore merges [--refresh]` 查看草稿（或立即起草、核对并合并），`memstore merges dismiss <id>` 让这几条不再被建议合并，
+`merge_auto = false` 改回全部由你决定，`merge_suggestions = false` 关闭这个功能。
 
 **早期的规则提议。** ADR-0193 之前的运行，会把从你原话里找到的规则拿来问你。`memstore rules [all]` 列出还没处理的，
 `memstore rules accept <id> [--text TEXT] [--scope project|global]` 把一条存成你自己的记忆，
@@ -393,6 +396,8 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | `host_instruction_files` | `[]` | 每个会话都会加载的指令文件；apply 时当作人工撰写的知识 |
 | `instruction_suggestions` | `true` | 为 `host_instruction_files` 建议全局规则 |
 | `merge_suggestions` | `true` | 每周为同一话题的 dreaming 记忆起草合并建议 |
+| `merge_auto` | `true` | 用另一个模型核对合并稿，通过的自动合并 |
+| `merge_check_model` | `gpt-6.2-sol` | 核对合并稿用的模型 |
 | `codex_home` | 不设置 | dreaming 模型调用用的 Codex 目录。设置了就优先于 `MEMSTORE_LUNA_CODEX_HOME`；不设置时用这个环境变量（安装器按 `--luna-codex-home` 写进 Worker，默认 `~/.codex`），再没有就用 `~/.codex` |
 
 这一段整体校验：有一个未知或拼错的键，整段就无效，dreaming 回到默认值，也就是关闭。`memstore doctor` 会在 `runtime_config` 一项里指出是哪个键。

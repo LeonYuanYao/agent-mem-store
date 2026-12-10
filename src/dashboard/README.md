@@ -75,8 +75,9 @@ check without one shows its name, so add a label with each new check.
   ([dreaming/digest.ts](../dreaming/digest.ts)): runs completed in the last `hours` (1–168; default 24, or 72 on a local
   Monday) and the Memories their applied items wrote, revised or flagged `review_due`, newest run first. A Memory several
   runs touched is listed once, under the first of written, revised, review_due; `observed` is only a count. The result
-  also lists failed runs updated in the window and every unfinished run. Keep the route ahead of `/api/dreams/:id`, which
-  would otherwise read "recent" as a run ID. Read-only, like the digest.
+  also lists failed runs updated in the window and every unfinished run, and `merges`: merges made or undone in the
+  window, automatic ones marked, each with `undoable` for the panel's 「撤销」 (ADR-0201). Keep the route ahead of
+  `/api/dreams/:id`, which would otherwise read "recent" as a run ID. Read-only, like the digest.
 - `GET /api/map/relations` (ADR-0199) feeds the 3D palace. From the active index's vectors: `duplicates`
   (shown as 高度相似: mostly facets of one topic, a few true repeats), `echoes` (the same knowledge in two halls),
   `themes` (two Human-authored Memories never link) and every Memory's nearest `neighbors`; from retrieval
@@ -87,11 +88,15 @@ check without one shows its name, so add a label with each new check.
 - `POST /api/map/relations/dismiss` with `{ a, b, kind: "duplicate" | "echo", apply }` marks a pair 「不是一回事」;
   `POST /api/map/relations/restore` with `{ apply }` shows every marked pair again. Neither changes a Memory. The 3D
   view also archives either side of a pair through `/api/memories/:ref/lifecycle`, with a reason naming the other.
-- Merge suggestions (ADR-0200) are part of `GET /api/inbox` (`merges`, counted in the badge): only those whose members
+- Merge suggestions (ADR-0200) are part of `GET /api/inbox` (`merges`): only those whose members
   are all active at the revision the draft read (or already archived into it by an interrupted acceptance, so it can be finished), each with the members' bodies and the theme's members left out.
   `POST /api/merges/:id/accept` with `{ apply, title?, statement?, detail? }` previews or merges through
   `operations/memory-merge.ts`, with the user's corrections to the draft; a member changed since answers 409
-  (`suggestion_stale`). `POST /api/merges/:id/dismiss` with `{ apply }` declines it for good. `rules` carries the thresholds and `semanticUnavailable` says why the semantic part
+  (`suggestion_stale`). `POST /api/merges/:id/dismiss` with `{ apply }` declines it for good. Each carries `check` (what
+  the automatic check found) and `auto`, where automatic merging stands (ADR-0201): `checking`, `revising` and
+  `queued` are still the check's and do not count in the badge; `failed`, `safety` and `off` (automatic merging turned
+  off) do. `POST /api/merges/:id/undo` with `{ apply }` previews or undoes a merge, automatic or not: the members are
+  restored and the merged Memory archived; 409 `undo_unavailable` for a merge that did not record its members. `rules` carries the thresholds and `semanticUnavailable` says why the semantic part
   is empty when it is. The pairwise pass is cached per index revision and Memory set, like the star map's layout.
   Nothing is written and no model is called; the relationships are for the user to read.
 - Receipts are shown by kind: `user_prompt`, `session_start`, `explicit` (a search) and `read`. A read is an explicit receipt with scope binding `identity`, written when a Memory is read by ID (`recall show`, `provenance`, `related`); its query is the operation. Derive the kind with `receiptKindSql()` from [api/shared.ts](api/shared.ts) wherever receipts are grouped or filtered, so reads never show as searches with a query of `show`. The receipt list shows a read as the Memory's reference and its body on one line (`readMemory`), never a private Memory's text.

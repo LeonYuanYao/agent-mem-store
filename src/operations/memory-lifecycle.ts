@@ -56,7 +56,8 @@ function reboundRepresentations(
   };
 }
 
-function restoredLifecycleDetails(
+/** An archived Memory's lifecycle details once restored: pin and retention kept, archive dates dropped. */
+export function restoredLifecycleDetails(
   previous: CanonicalMemory["lifecycleDetails"]
 ): CanonicalMemory["lifecycleDetails"] {
   return {

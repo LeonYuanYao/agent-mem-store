@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import { z } from "zod";
 
+import { readMergeSuggestions } from "../../dreaming/merges.js";
 import type { DashboardContext } from "../context.js";
 import { HttpError, queryInteger, queryString, type Route } from "../http.js";
 import type { MemoryRecord, ProjectRecord } from "../store.js";
@@ -470,10 +471,11 @@ async function recentDreaming(request: Parameters<Route["handler"]>[0], context:
   const defaultHours = defaultRecentHours(now);
   const hours = queryInteger(request.query, "hours", { min: 1, max: recentMaximumHours, fallback: defaultHours });
   const since = new Date(Date.parse(now) - hours * 3_600_000).toISOString();
-  const [rows, records, lookups] = await Promise.all([
+  const [rows, records, lookups, mergeState] = await Promise.all([
     context.read((database) => readRecent(database, since)),
     context.store.all(),
-    summaryLookups(context)
+    summaryLookups(context),
+    readMergeSuggestions(context.runtimeRoot)
   ]);
   const groupOf = new Map<string, RecentGroup>();
   const observed = new Set<string>();
@@ -509,7 +511,21 @@ async function recentDreaming(request: Parameters<Route["handler"]>[0], context:
     /** IDs the window's runs changed that are no longer catalogued (purged). */
     missing,
     /** Runs completed or failed in the window, and every unfinished run; newest first. */
-    runs: rows.runs.map((run) => runSummary(run, rows.counts, lookups.projects))
+    runs: rows.runs.map((run) => runSummary(run, rows.counts, lookups.projects)),
+    /** Merges made or undone in the window (ADR-0200, ADR-0201), newest first. */
+    merges: Object.entries(mergeState.accepted)
+      .filter(([, accepted]) => accepted.at >= since || (accepted.undoneAt !== undefined && accepted.undoneAt >= since))
+      .sort(([, left], [, right]) => right.at.localeCompare(left.at))
+      .map(([id, accepted]) => {
+        const merged = byId.get(accepted.memoryId);
+        return {
+          id, at: accepted.at, auto: accepted.auto === true, title: accepted.title ?? "", undoneAt: accepted.undoneAt ?? null,
+          /** Undo needs the members the merge recorded. */
+          undoable: accepted.undoneAt === undefined && accepted.members !== undefined,
+          merged: merged === undefined ? null : memorySummary(merged, lookups),
+          members: (accepted.members ?? []).map((member) => `M:${String(member.memoryRef)}`)
+        };
+      })
   };
 }
 

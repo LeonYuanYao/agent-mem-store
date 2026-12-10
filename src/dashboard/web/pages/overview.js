@@ -4,7 +4,7 @@ import { h, mount } from "../lib/dom.js";
 import { bars, hbars, legend } from "../lib/charts.js";
 import { floorplan, floorplanCategories } from "../lib/floorplan.js";
 import { CATEGORY_LABELS, DREAM_STAGE_LABELS, ago, categoryColor, dateTime, label, num, pct, shortDate } from "../lib/format.js";
-import { button, chip, empty, figures, load, memoryList, panel, segmented } from "../lib/ui.js";
+import { button, chip, confirmAction, empty, figures, load, memoryList, panel, segmented, toast } from "../lib/ui.js";
 import { dreamErrorLabel, nightLabel } from "./dreams.js";
 
 const HERO_HEIGHT = (width) => Math.round(Math.min(340, Math.max(300, width * 0.27)));
@@ -223,6 +223,37 @@ function recentGroup(title, hint, memories) {
     list);
 }
 
+/** Merges made or undone in the window (ADR-0200, ADR-0201), each with its undo. */
+function recentMerges(app, merges) {
+  if (!merges?.length) return null;
+  const undo = (merge) => confirmAction({
+    title: "撤销这次合并",
+    confirmLabel: "撤销合并",
+    danger: true,
+    preview: () => app.api.post(`/api/merges/${encodeURIComponent(merge.id)}/undo`, { apply: false }),
+    describe: (preview) => h("p", null,
+      `恢复 ${preview.members.join("、")}，归档合并出来的 ${preview.merged}。以后不再建议合并这几条。`),
+    apply: () => app.api.post(`/api/merges/${encodeURIComponent(merge.id)}/undo`, { apply: true }),
+    onDone: () => {
+      toast("已撤销合并", "ok");
+      app.rerender();
+    }
+  });
+  const ref = (label) => h("a", { class: "ref", href: app.href(`/memory/${encodeURIComponent(label)}`) }, label);
+  return h("section", { class: "recent__group" },
+    h("h3", { class: "recent__group-title" }, "合并",
+      h("span", { class: "recent__group-count" }, num(merges.length)),
+      h("span", { class: "panel__hint" }, "同一话题的几条合成一条，原来的已归档；觉得合错了可以撤销")),
+    h("ul", { class: "recent__merges" }, merges.map((merge) => h("li", null,
+      merge.auto ? chip("自动", "info") : chip("手动"),
+      h("span", { class: "recent__merge-title" }, merge.title || "合并"),
+      h("span", { class: "small" }, merge.members.flatMap((member, index) => [index ? "、" : null, ref(member)]), " → ",
+        merge.merged ? ref(merge.merged.label) : "（已清除）"),
+      h("span", { class: "muted small", title: dateTime(merge.at) }, ago(merge.at)),
+      merge.undoneAt ? chip("已撤销", "archived")
+        : merge.undoable ? button("撤销", () => undo(merge), { small: true, variant: "ghost" }) : null))));
+}
+
 function recentBody(app, recent, inbox) {
   const { counts, memories, runs } = recent;
   const span = `最近 ${windowLabel(recent.hours)}`;
@@ -235,9 +266,12 @@ function recentBody(app, recent, inbox) {
     runProblems(app, running, chip("进行中", "warn"), (run) => `${label(DREAM_STAGE_LABELS, run.stage)}，${ago(run.updatedAt)}更新`)
   ];
   if (!completed.length) {
-    return h("div", { class: "recent__summary stack" },
-      empty(`${span}没有完成的 Dreaming`, "Dreaming 每晚整理一次当天的会话；换成更长的时间范围看看。"),
-      problems);
+    return [
+      h("div", { class: "recent__summary stack" },
+        empty(`${span}没有完成的 Dreaming`, "Dreaming 每晚整理一次当天的会话；换成更长的时间范围看看。"),
+        problems),
+      recentMerges(app, recent.merges)
+    ];
   }
   const changed = counts.written + counts.revised + counts.reviewDue;
   const summary = h("div", { class: "recent__summary stack" },
@@ -256,6 +290,7 @@ function recentBody(app, recent, inbox) {
     recent.missing.length ? h("p", { class: "muted small" }, `另有 ${num(recent.missing.length)} 条改动过的记忆已被清除。`) : null);
   return [
     summary,
+    recentMerges(app, recent.merges),
     recentGroup("新写入", null, memories.written),
     recentGroup("修订", null, memories.revised),
     recentGroup("被质疑、待复核", "新的会话和这条记忆矛盾，点开确认它是否还成立", memories.reviewDue)

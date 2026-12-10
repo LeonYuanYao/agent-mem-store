@@ -2,7 +2,9 @@
 
 import { dreamDigest } from "../dreaming/digest.js";
 import { dismissInstructionSuggestion, instructionSuggestionLines, readInstructionSuggestions, refreshInstructionSuggestions } from "../dreaming/instructions.js";
-import { dismissMergeSuggestion, mergeSuggestionLines, readMergeSuggestions, refreshMergeSuggestions } from "../dreaming/merges.js";
+import {
+  checkMergeSuggestions, dismissMergeSuggestion, mergeSuggestionLines, readMergeSuggestions, refreshMergeSuggestions
+} from "../dreaming/merges.js";
 import { acceptRule, dismissRule, listRules } from "../operations/rule-suggestions.js";
 import { recallSources } from "../retrieval/sources.js";
 import { fetchLarkDocument, rememberDocument } from "../operations/remember-document.js";
@@ -43,7 +45,7 @@ import {
   previewMemoryCategoryChange
 } from "../operations/memory-category.js";
 import { applyMemoryScopeChange, previewMemoryScopeChange } from "../operations/memory-scope.js";
-import { acceptMergeSuggestion } from "../operations/memory-merge.js";
+import { acceptMergeSuggestion, autoAcceptMergeSuggestions, undoMergeSuggestion } from "../operations/memory-merge.js";
 import { loadArchiveRetentionMonths } from "../lifecycle/archive-retention.js";
 import { prepareShadowEmbedding } from "../operations/embedding-install.js";
 import { migrateMemoryCategories } from "../operations/category-migration.js";
@@ -576,7 +578,8 @@ async function configuredWorkerAdapters(
         extractEffort: configuration.extract_effort,
         verifyEffort: configuration.verify_effort,
         model: configuration.model,
-        judgeModel: configuration.judge_model
+        judgeModel: configuration.judge_model,
+        mergeCheckModel: configuration.merge_check_model
       });
   // With dreaming, per-turn Luna work stays off, but Memories still need compact
   // summaries: Human-authored ones longer than the injection limit are otherwise
@@ -1158,34 +1161,52 @@ async function runOperations(arguments_: readonly string[]): Promise<{ command: 
   // Drafts of merging one topic's fragments into one Memory (ADR-0200).
   if (command === "merges") {
     const action = parsed.positionals[1];
-    if (action === "accept" || action === "dismiss") {
+    if (action === "accept" || action === "dismiss" || action === "undo") {
       const id = parsed.positionals[2];
       if (id === undefined) throw new MemStoreCommandError("suggestion_id_required", `merges ${action} requires the suggestion id shown by \`memstore merges\`.`);
+      if (action === "undo") {
+        return { command: "merges.undo", json: parsed.values.json,
+          result: await undoMergeSuggestion({ ...location, id, now, preview: parsed.values.preview }) };
+      }
       return action === "accept"
         ? { command: "merges.accept", json: parsed.values.json,
             result: await acceptMergeSuggestion({ ...location, id, now, preview: parsed.values.preview }) }
         : { command: "merges.dismiss", json: parsed.values.json, result: await dismissMergeSuggestion({ runtimeRoot: location.runtimeRoot, id, now }) };
     }
-    if (action !== undefined) throw new MemStoreCommandError("unknown_command", "Use `memstore merges [--refresh]`, `memstore merges accept <id> [--preview]` or `memstore merges dismiss <id>`.");
+    if (action !== undefined) {
+      throw new MemStoreCommandError("unknown_command",
+        "Use `memstore merges [--refresh]`, `memstore merges accept <id> [--preview]`, `memstore merges dismiss <id>` or `memstore merges undo <id> [--preview]`.");
+    }
     let outcome: string | undefined;
+    let checked: string | undefined;
+    let autoMerged: Awaited<ReturnType<typeof autoAcceptMergeSuggestions>> | undefined;
     if (parsed.values.refresh) {
       const configuration = await readDreamingConfiguration(location.runtimeRoot);
       const configured = await configuredWorkerAdapters(location.runtimeRoot, { includeEmbedding: false });
       try {
         const factory = configured.adapters?.dreamModel;
         if (factory === undefined) throw new MemStoreCommandError("dream_model_unavailable", "Dreaming model is unavailable.");
-        outcome = (await refreshMergeSuggestions({ ...location, model: factory(configuration), now, force: true })).outcome;
+        const model = factory(configuration);
+        outcome = (await refreshMergeSuggestions({ ...location, model, now, force: true })).outcome;
+        // The same pipeline as the nightly run (ADR-0201): check, revise once, merge what passed.
+        if (configuration.merge_auto) {
+          checked = (await checkMergeSuggestions({ ...location, model, now, force: true })).outcome;
+          autoMerged = await autoAcceptMergeSuggestions({ ...location, now });
+        }
       } finally {
         await configured.dispose();
       }
     }
     const state = await readMergeSuggestions(location.runtimeRoot);
-    const text = state.suggestions.length === 0
+    const autoLines = autoMerged === undefined || autoMerged.merged.length === 0 ? [] : ["**自动合并**", ...autoMerged.merged.map((merge) =>
+      `- ${merge.suggestion} 「${merge.title}」${merge.members.join("、")} → ${merge.merged?.memoryRef ?? ""}（撤销：\`memstore merges undo ${merge.suggestion}\`）`), ""];
+    const text = autoLines.join("\n") + (state.suggestions.length === 0
       ? `没有待处理的合并建议${state.cycleCompletedAt === undefined ? "（还没起草过；用 --refresh 立即起草）" : `（上次整理 ${state.cycleCompletedAt}）`}。`
       : ["**合并建议**", ...mergeSuggestionLines(state.suggestions),
-        "", "看草稿：`memstore merges accept <id> --preview`；合并：`memstore merges accept <id>`；不合并：`memstore merges dismiss <id>`"].join("\n");
+        "", "看草稿：`memstore merges accept <id> --preview`；合并：`memstore merges accept <id>`；不合并：`memstore merges dismiss <id>`"].join("\n"));
     return { command: "merges.list", json: parsed.values.json,
       result: { cycle_completed_at: state.cycleCompletedAt ?? null, ...(outcome === undefined ? {} : { outcome }),
+        ...(checked === undefined ? {} : { checked }), ...(autoMerged === undefined ? {} : { auto_merged: autoMerged.merged, held: autoMerged.held }),
         ...(state.failedAt === undefined ? {} : { failed_at: state.failedAt, failure: state.failure ?? "" }),
         suggestions: state.suggestions, text } };
   }
@@ -1827,7 +1848,7 @@ Learning:
   memstore dream apply RUN_ID|--from YYYY-MM-DD [--preview]
   memstore dream rollback [RUN_ID] [--apply]
   memstore instructions [--refresh] | instructions dismiss M:123
-  memstore merges [--refresh] | merges accept ID [--preview] | merges dismiss ID
+  memstore merges [--refresh] | merges accept ID [--preview] | merges dismiss ID | merges undo ID [--preview]
   memstore rules [all] | rules accept ID [--text TEXT] [--scope project|global] | rules dismiss ID
       Rule suggestions left by dreaming runs before ADR-0193.
 

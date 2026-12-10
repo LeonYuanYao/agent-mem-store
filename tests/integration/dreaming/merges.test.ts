@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 
 import {
+  checkMergeSuggestions,
   dismissMergeSuggestion,
   memberSetKey,
   mergeCandidates,
@@ -13,9 +14,9 @@ import {
   refreshMergeSuggestions,
   updateMergeSuggestions
 } from "../../../src/dreaming/merges.js";
-import type { DreamModel, MergeDraft } from "../../../src/dreaming/model.js";
+import type { DreamModel, MergeCheck, MergeDraft, MergeRevision } from "../../../src/dreaming/model.js";
 import { dreamingPolicyVersion } from "../../../src/memories/origins.js";
-import { acceptMergeSuggestion } from "../../../src/operations/memory-merge.js";
+import { acceptMergeSuggestion, autoAcceptMergeSuggestions, undoMergeSuggestion } from "../../../src/operations/memory-merge.js";
 import { buildRetrievalIndex, type EmbeddingAdapter } from "../../../src/retrieval/index.js";
 import { openRuntimeDatabase } from "../../../src/runtime/database.js";
 import { readCanonicalMemory, writeCanonicalMemory, type CanonicalMemory } from "../../../src/vault/index.js";
@@ -78,7 +79,7 @@ const deploy = [
 ];
 const single = memory(7, "[s0] Unrelated note about a different tool.");
 
-async function fixture() {
+async function fixture(options: { safety?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "memstore-merges-"));
   directories.push(root);
   const runtimeRoot = join(root, "runtime");
@@ -87,7 +88,8 @@ async function fixture() {
   await mkdir(vaultRoot, { recursive: true });
   await writeFile(join(runtimeRoot, "config.toml"), "schema_version = 1\n");
   for (const entry of [...quota, ...deploy, single]) {
-    await writeCanonicalMemory({ vaultRoot, runtimeRoot, actor: entry.authority === "human_authored" ? "human" : "agent", memory: entry });
+    const marked = options.safety === true && entry === quota[0] ? { ...entry, importanceTags: ["safety"] } : entry;
+    await writeCanonicalMemory({ vaultRoot, runtimeRoot, actor: entry.authority === "human_authored" ? "human" : "agent", memory: marked });
   }
   await buildRetrievalIndex({ runtimeRoot, vaultRoot, adapter: taggedEmbedding, builtAt: now });
   return { runtimeRoot, vaultRoot };
@@ -330,4 +332,220 @@ test("a member whose file changed without the catalog catching up is refused bef
   for (const entry of quota) {
     expect((await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId: entry.memoryId }))?.memory.lifecycle).toBe("active");
   }
+});
+
+// ---------- ADR-0201: automatic check, one revision, automatic merge and undo ----------
+
+const clean: Omit<MergeCheck, "id"> = { same_topic: true, lost: [], added: [], statement_ok: true, verdict: "accept", reason: "完整" };
+
+/** Answers each check call with the next verdict in `verdicts`; revisions keep the members' values. */
+function checkingModel(verdicts: Omit<MergeCheck, "id">[], log: string[] = []): Pick<DreamModel, "checkMerges" | "reviseMerges"> {
+  return {
+    checkMerges: (request) => {
+      log.push(`check:${request.drafts.map((draft) => draft.statement).join("|")}`);
+      const verdict = verdicts.shift() ?? clean;
+      return Promise.resolve({ results: request.drafts.map((draft) => ({ id: draft.id, ...verdict })), usage: { tokens: 7, seconds: 1 } });
+    },
+    reviseMerges: (request) => {
+      log.push(`revise:${request.drafts.map((draft) => draft.issues.lost.join(",")).join("|")}`);
+      const results: MergeRevision[] = request.drafts.map((draft) => ({
+        id: draft.id, title: draft.title, statement: "The quota board shows only the remaining quota, as percentages with fetch time.",
+        detail: "- Refreshes every Tuesday at 21:30."
+      }));
+      return Promise.resolve({ results, usage: { tokens: 5, seconds: 1 } });
+    }
+  };
+}
+
+const lostOne: Omit<MergeCheck, "id"> = { ...clean, lost: ["只展示剩余额度"], verdict: "minor_edits", reason: "漏了只展示剩余额度" };
+
+test("the check runs one call per step, revises a failed draft once, and records the final check", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  const log: string[] = [];
+  const model = checkingModel([lostOne, lostOne], log);
+
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model, now })).outcome).toBe("checked");
+  let [suggestion] = (await readMergeSuggestions(runtimeRoot)).suggestions;
+  expect(suggestion?.check).toMatchObject({ round: 1, pass: false, lost: ["只展示剩余额度"] });
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model, now })).outcome).toBe("revised");
+  [suggestion] = (await readMergeSuggestions(runtimeRoot)).suggestions;
+  // The revised text replaces the draft and waits for its own check.
+  expect(suggestion?.statement).toBe("The quota board shows only the remaining quota, as percentages with fetch time.");
+  expect(suggestion?.check).toBeUndefined();
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model, now })).outcome).toBe("checked");
+  // Failed again after its one revision: it stays for the user, and nothing more is called.
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model, now })).outcome).toBe("current");
+  [suggestion] = (await readMergeSuggestions(runtimeRoot)).suggestions;
+  expect(suggestion?.check).toMatchObject({ round: 2, pass: false });
+  expect(log).toEqual([
+    "check:The quota board shows remaining quota as percentages with fetch time.",
+    "revise:只展示剩余额度",
+    "check:The quota board shows only the remaining quota, as percentages with fetch time."
+  ]);
+  expect((await autoAcceptMergeSuggestions({ runtimeRoot, vaultRoot, now })).merged).toEqual([]);
+});
+
+test("a value missing from the draft fails the check even when the reviewer accepts it", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  const drafting: Pick<DreamModel, "draftMerges"> = {
+    draftMerges: (request) => Promise.resolve({ results: request.groups.map((group) => ({
+      id: group.id, merge: true, members: group.members.map((member) => member.id), title: "Codex 额度看板",
+      statement: "The quota board shows the remaining quota as percentages with fetch time.", detail: "- Refreshes every Tuesday.", reason: "one board"
+    })), usage: { tokens: 1, seconds: 1 } })
+  };
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: drafting, now });
+  await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: checkingModel([clean]), now });
+  const [suggestion] = (await readMergeSuggestions(runtimeRoot)).suggestions;
+  expect(suggestion?.check).toMatchObject({ verdict: "accept", pass: false, missing: ["21", "30"] });
+});
+
+test("a draft that passes is merged automatically and can be undone in one step", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: checkingModel([clean]), now, force: true });
+  const id = (await readMergeSuggestions(runtimeRoot)).suggestions[0]?.id ?? "";
+
+  const merged = await autoAcceptMergeSuggestions({ runtimeRoot, vaultRoot, now });
+  expect(merged.held).toEqual([]);
+  expect(merged.merged).toHaveLength(1);
+  const mergedId = merged.merged[0]?.merged?.memoryId ?? "";
+  const state = await readMergeSuggestions(runtimeRoot);
+  expect(state.suggestions).toEqual([]);
+  expect(state.accepted[id]).toMatchObject({ auto: true, memoryId: mergedId, title: "Codex 额度看板" });
+  expect(state.accepted[id]?.members?.map((member) => member.memoryId).sort()).toEqual(quota.map((entry) => entry.memoryId).sort());
+
+  const preview = await undoMergeSuggestion({ runtimeRoot, vaultRoot, id, now, preview: true });
+  expect(preview).toMatchObject({ state: "preview", dryRun: true, title: "Codex 额度看板" });
+  expect(preview.members).toHaveLength(3);
+  const later = "2026-12-11T03:00:00.000Z";
+  expect((await undoMergeSuggestion({ runtimeRoot, vaultRoot, id, now: later, preview: false })).state).toBe("undone");
+  for (const entry of quota) {
+    const member = (await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId: entry.memoryId }))?.memory;
+    expect(member?.lifecycle).toBe("active");
+    expect(member?.lifecycleDetails.reason).toBeUndefined();
+  }
+  const archived = (await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId: mergedId }))?.memory;
+  expect(archived?.lifecycle).toBe("archived");
+  expect(archived?.lifecycleDetails.reason).toBe(`merge_undone:${id}`);
+  const undone = await readMergeSuggestions(runtimeRoot);
+  expect(undone.accepted[id]?.undoneAt).toBe(later);
+  expect(undone.dismissed[memberSetKey(quota.map((entry) => entry.memoryId))]).toBe(later);
+  expect((await undoMergeSuggestion({ runtimeRoot, vaultRoot, id, now: later, preview: false })).state).toBe("already_undone");
+
+  // The restored members are a new theme revision, but an undone merge is never suggested again.
+  const redrafted = await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now: later, force: true });
+  expect(redrafted.state.suggestions).toEqual([]);
+});
+
+test("automatic merging leaves safety-marked themes to the user and stops at the weekly limit", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture({ safety: true });
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: checkingModel([clean]), now, force: true });
+  const id = (await readMergeSuggestions(runtimeRoot)).suggestions[0]?.id ?? "";
+
+  // Ten automatic merges this week already.
+  await updateMergeSuggestions(runtimeRoot, (state) => ({
+    ...state,
+    accepted: Object.fromEntries(Array.from({ length: 10 }, (_, index) => [`earlier${String(index)}`, { at: now, memoryId: `m${String(index)}`, auto: true }]))
+  }));
+  expect((await autoAcceptMergeSuggestions({ runtimeRoot, vaultRoot, now })).held).toEqual([{ id, reason: "weekly_limit" }]);
+  // A week later the limit is free again, but a safety-marked member keeps the theme for the user.
+  const nextWeek = "2026-12-18T03:00:00.000Z";
+  expect((await autoAcceptMergeSuggestions({ runtimeRoot, vaultRoot, now: nextWeek })).held).toEqual([{ id, reason: "safety" }]);
+  expect((await readMergeSuggestions(runtimeRoot)).suggestions).toHaveLength(1);
+});
+
+// ---------- Fixes from the pre-delivery review of ADR-0201 ----------
+
+test("drafting and checking failures keep separate waits, so neither retries the other's failure every step", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  const failing: Pick<DreamModel, "checkMerges" | "reviseMerges"> = {
+    checkMerges: () => Promise.reject(new Error("quota exhausted")),
+    reviseMerges: () => Promise.reject(new Error("quota exhausted"))
+  };
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: failing, now })).outcome).toBe("failed");
+  // A drafting failure afterwards leaves the check's wait in place, and the other way round.
+  await updateMergeSuggestions(runtimeRoot, (state) => ({ ...state, failedInputKey: "drafting", failedAt: now, failure: "network" }));
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: failing, now })).outcome).toBe("waiting_after_failure");
+  const state = await readMergeSuggestions(runtimeRoot);
+  expect([state.failedInputKey, state.checkFailure]).toEqual(["drafting", "quota exhausted"]);
+});
+
+test("a check result is not written onto text revised while the check ran", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  const racing: Pick<DreamModel, "checkMerges" | "reviseMerges"> = {
+    checkMerges: async (request) => {
+      // Another process revises the draft while this check is out.
+      await updateMergeSuggestions(runtimeRoot, (state) => ({
+        ...state,
+        judgments: Object.fromEntries(Object.entries(state.judgments).map(([key, judgment]) => [key, { ...judgment, statement: "Revised elsewhere.", revised: true }]))
+      }));
+      return { results: request.drafts.map((draft) => ({ id: draft.id, ...clean })), usage: { tokens: 1, seconds: 1 } };
+    },
+    reviseMerges: () => Promise.reject(new Error("not called"))
+  };
+  await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: racing, now });
+  const judgment = Object.values((await readMergeSuggestions(runtimeRoot)).judgments).find((entry) => entry.merge);
+  expect(judgment?.statement).toBe("Revised elsewhere.");
+  expect(judgment?.check).toBeUndefined();
+});
+
+test("a revision with no answer makes the failed check final, so the draft reaches the user", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  const silent: Pick<DreamModel, "checkMerges" | "reviseMerges"> = {
+    checkMerges: (request) => Promise.resolve({ results: request.drafts.map((draft) => ({ id: draft.id, ...lostOne })), usage: { tokens: 1, seconds: 1 } }),
+    reviseMerges: () => Promise.resolve({ results: [], usage: { tokens: 1, seconds: 1 } })
+  };
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: silent, now, force: true })).outcome).toBe("revised");
+  const [suggestion] = (await readMergeSuggestions(runtimeRoot)).suggestions;
+  expect(suggestion?.check).toMatchObject({ round: 2, pass: false });
+  expect((await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: silent, now })).outcome).toBe("current");
+});
+
+test("an interrupted automatic merge is finished, a started one is not started twice, and overlaps with an undone merge wait", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  await checkMergeSuggestions({ runtimeRoot, vaultRoot, model: checkingModel([clean]), now, force: true });
+  const { suggestions: [suggestion] } = await readMergeSuggestions(runtimeRoot);
+  const id = suggestion?.id ?? "";
+  const memoryId = "msmem_123e4567-e89b-42d3-a456-426614179001";
+  await recordMergeStarted({ runtimeRoot, id, memoryId });
+  await expect(recordMergeStarted({ runtimeRoot, id, memoryId: "msmem_123e4567-e89b-42d3-a456-426614179002" }))
+    .rejects.toMatchObject({ code: "merge_in_progress" });
+  const resumed = await autoAcceptMergeSuggestions({ runtimeRoot, vaultRoot, now });
+  expect(resumed.merged.map((merge) => merge.merged?.memoryId)).toEqual([memoryId]);
+
+  await undoMergeSuggestion({ runtimeRoot, vaultRoot, id, now, preview: false });
+  // A later draft of two of the same members passes its check but is left to the user.
+  if (suggestion === undefined) throw new Error("no suggestion");
+  await updateMergeSuggestions(runtimeRoot, (state) => ({ ...state, suggestions: [{
+    ...suggestion, id: "subset000000", members: suggestion.members.slice(0, 2),
+    check: { at: now, round: 1, pass: true, sameTopic: true, verdict: "accept", lost: [], added: [], statementOk: true, reason: "", missing: [] }
+  }] }));
+  expect((await autoAcceptMergeSuggestions({ runtimeRoot, vaultRoot, now })).held).toEqual([{ id: "subset000000", reason: "declined_before" }]);
+});
+
+test("undo refuses, writing nothing, when a member can no longer be restored", async () => {
+  const { runtimeRoot, vaultRoot } = await fixture();
+  await refreshMergeSuggestions({ runtimeRoot, vaultRoot, model: draftingModel([]), now });
+  const id = (await readMergeSuggestions(runtimeRoot)).suggestions[0]?.id ?? "";
+  const merged = await acceptMergeSuggestion({ runtimeRoot, vaultRoot, id, now, preview: false });
+  // One member was archived again for another reason after the merge.
+  const loaded = await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId: quota[0]?.memoryId ?? "" });
+  if (loaded === undefined) throw new Error("member missing");
+  await writeCanonicalMemory({ runtimeRoot, vaultRoot, actor: "agent", expectedContentIdentity: loaded.contentIdentity, memory: {
+    ...loaded.memory, revisionId: "msrev_123e4567-e89b-42d3-a456-426614179003", predecessorRevisionId: loaded.memory.revisionId,
+    successorMemoryId: single.memoryId,
+    representations: {
+      compact: { ...loaded.memory.representations.compact, sourceRevisionId: "msrev_123e4567-e89b-42d3-a456-426614179003" },
+      standard: { ...loaded.memory.representations.standard, sourceRevisionId: "msrev_123e4567-e89b-42d3-a456-426614179003" }
+    }
+  } });
+  await expect(undoMergeSuggestion({ runtimeRoot, vaultRoot, id, now, preview: true })).rejects.toMatchObject({ code: "undo_unavailable" });
+  expect((await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId: merged.merged?.memoryId ?? "" }))?.memory.lifecycle).toBe("active");
+  expect((await readCanonicalMemory({ runtimeRoot, vaultRoot, memoryId: quota[1]?.memoryId ?? "" }))?.memory.lifecycle).toBe("archived");
 });

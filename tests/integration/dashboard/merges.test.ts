@@ -124,3 +124,26 @@ describe("merge suggestions in the inbox", () => {
     expect((await callDashboard(server, "/api/merges/ddddeeeeffff/dismiss", { body: { apply: true } })).status).toBe(404);
   });
 });
+
+describe("a merge in 最近整理 and its undo (ADR-0201)", () => {
+  interface RecentMerge { id: string; auto: boolean; undoable: boolean; undoneAt: string | null; members: string[]; merged: { label: string } | null }
+  const recentMerges = async () => ((await callDashboard(server, "/api/dreams/recent?hours=168")).body.result as { merges: RecentMerge[] }).merges;
+
+  test("the accepted merge is listed with its members and can be undone", async () => {
+    const [listed] = await recentMerges();
+    expect(listed).toMatchObject({ id: "aaaabbbbcccc", auto: false, undoable: true, undoneAt: null, members: ["M:2", "M:3"], merged: { label: "M:9" } });
+    const preview = await callDashboard(server, "/api/merges/aaaabbbbcccc/undo", { body: { apply: false } });
+    expect(preview.body.result).toMatchObject({ dryRun: true, state: "preview", merged: "M:9", members: ["M:2", "M:3"] });
+    expect(((await callDashboard(server, "/api/memories/M:2")).body.result as { lifecycle: string }).lifecycle).toBe("archived");
+
+    const undone = await callDashboard(server, "/api/merges/aaaabbbbcccc/undo", { body: { apply: true } });
+    expect(undone.status, JSON.stringify(undone.body.error)).toBe(200);
+    expect(undone.body.result).toMatchObject({ dryRun: false, state: "undone" });
+    for (const label of ["M:2", "M:3"]) {
+      expect(((await callDashboard(server, `/api/memories/${label}`)).body.result as { lifecycle: string }).lifecycle).toBe("active");
+    }
+    expect(((await callDashboard(server, "/api/memories/M:9")).body.result as { lifecycle: string }).lifecycle).toBe("archived");
+    expect((await recentMerges())[0]).toMatchObject({ id: "aaaabbbbcccc", undoable: false, undoneAt: fixtureNow });
+    expect((await callDashboard(server, "/api/merges/nosuchmerge/undo", { body: { apply: false } })).status).toBe(404);
+  });
+});

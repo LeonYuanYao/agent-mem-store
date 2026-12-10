@@ -61,8 +61,14 @@ export const dreamingConfigurationSchema = z.object({
   // Suggest Global rules that hold in every session for those files (ADR-0181); never edits them.
   instruction_suggestions: z.boolean().default(true),
   // Once a week, draft merges of themes made of several agent-derived Memories in one hall, for the
-  // user to accept or decline in the dashboard or `memstore merges` (ADR-0200); never merges by itself.
+  // user to accept or decline in the dashboard or `memstore merges` (ADR-0200).
   merge_suggestions: z.boolean().default(true),
+  // Check each draft with an independent model and a value match, revise a failed one once, and
+  // merge the drafts that pass without asking; the user sees and can undo them (ADR-0201). Off:
+  // every draft waits for the user, as in ADR-0200.
+  merge_auto: z.boolean().default(true),
+  // The reviewer of merge drafts; the 2026-12-11 evaluation used gpt-6.2-sol at high effort.
+  merge_check_model: z.string().min(1).default("gpt-6.2-sol"),
   // Codex home for dreaming's model calls ("~" expands to the home directory). When set it wins over
   // MEMSTORE_LUNA_CODEX_HOME, which setup writes into the Worker LaunchAgent; when absent the calls use
   // that variable, then `~/.codex` (resolveDreamingCodexHome). Setting it never creates the Luna adapter,

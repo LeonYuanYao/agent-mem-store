@@ -148,3 +148,10 @@
 .care-merge__members ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; }
 .care-merge__body { color: var(--ink-2); white-space: pre-wrap; margin-top: 2px; }
 .care-merge__edit { width: 100%; resize: vertical; font: inherit; line-height: 1.55; }
+.care-merge__auto { gap: 4px; }
+.care-merge__auto p { margin: 0; }
+.care-merge__check { color: var(--ink-2); }
+.care-merge__check p { margin: 0; }
+.care-merge__check ul { margin: 2px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.care-merge__automatic > summary { cursor: pointer; padding: 10px 16px; color: var(--ink-2); font-size: var(--step--1); }
+.care-merge__automatic[open] > summary { border-bottom: 1px solid var(--line); }

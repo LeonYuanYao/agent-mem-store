@@ -410,12 +410,19 @@ suggestions and `memstore instructions dismiss M:<id>` stops one;
 topic can end up as several Memories that crowd each other out of injection. Once a
 week the model looks at the themes made only of dreaming Memory in one hall, decides
 which members are one topic, and drafts a merged Memory: a short statement that is
-injected and the remaining facts. Nothing changes until you accept a draft in the
-dashboard's 待处理 (where you can edit it first) or with `memstore merges accept <id>`;
-accepting writes the merged Memory and archives the members pointing at it, so
-restoring them undoes it. `memstore merges [--refresh]` lists drafts (or drafts
-now), `memstore merges dismiss <id>` declines one for good, and
-`merge_suggestions = false` turns this off.
+injected and the remaining facts. Each draft is then checked: every port, flag, path
+and identifier of the members must still be in it, and a different model
+(`merge_check_model`, default `gpt-6.2-sol`) compares it with the members for anything
+lost, added or stated more widely. A draft that fails is revised once and checked
+again. Drafts that pass are merged without asking (at most ten a week, never one
+with a safety-marked member): the merged Memory is written and the members are
+archived pointing at it. The rest wait in the dashboard's 待处理 with what the check
+found, where you can edit and accept a draft, or run `memstore merges accept <id>`.
+Every merge is listed in the overview's 「最近整理」 with 「撤销」, or undone with
+`memstore merges undo <id>`, which restores the members and archives the merged
+Memory. `memstore merges [--refresh]` lists drafts (or drafts, checks and merges
+now), `memstore merges dismiss <id>` declines one for good, `merge_auto = false`
+leaves every draft to you, and `merge_suggestions = false` turns this off.
 
 **Older rule suggestions.** Runs from before ADR-0193 asked you about rules found
 in your own words. `memstore rules [all]` lists any left;
@@ -494,6 +501,8 @@ cannot remove context a subagent inherited from its parent.
 | `host_instruction_files` | `[]` | Instruction files every session loads; apply treats them as Human-authored |
 | `instruction_suggestions` | `true` | Suggest Global rules for `host_instruction_files` |
 | `merge_suggestions` | `true` | Draft merges of one topic's dreaming Memories once a week |
+| `merge_auto` | `true` | Check each draft with another model and merge the ones that pass |
+| `merge_check_model` | `gpt-6.2-sol` | The model that checks merge drafts |
 | `codex_home` | unset | Codex home for dreaming's model calls. When set it takes precedence over `MEMSTORE_LUNA_CODEX_HOME`; when unset, that variable is used (setup writes it into the Worker from `--luna-codex-home`, default `~/.codex`), then `~/.codex` |
 
 The section is validated as a whole: an unknown or misspelled key makes it invalid,

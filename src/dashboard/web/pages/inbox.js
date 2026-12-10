@@ -183,6 +183,41 @@ function draftBox(merge) {
     facts.length ? h("ul", { class: "care-merge__facts" }, facts.map((fact) => h("li", null, fact))) : null);
 }
 
+/** Merges the automatic check (ADR-0201) leaves to the user; the rest it is still handling. */
+const MERGE_NEEDS_USER = new Set(["off", "safety", "declined", "failed", "interrupted"]);
+
+const MERGE_AUTO = {
+  checking: { chip: ["等自动核对", "info"], text: "下次 Dreaming 会让另一个模型对照原文核对这份草稿，通过就自动合并，不用你处理。" },
+  revising: { chip: ["改稿中", "info"], text: "自动核对发现了问题，下次 Dreaming 会按下面的意见改一稿再核对；还不通过才交给你。" },
+  queued: { chip: ["核对通过", "ok"], text: "下次 Dreaming 会自动合并（每周最多 10 组），合并后可以在总览的「最近整理」里撤销。" },
+  safety: { chip: ["需要你确认", "warn"], text: "自动核对通过了，但其中有安全类记忆，这类不自动合并。" },
+  declined: { chip: ["需要你确认", "warn"], text: "自动核对通过了，但你之前拒绝或撤销过其中几条的合并，这组不自动合并。" },
+  failed: { chip: ["需要你确认", "warn"], text: "自动核对没通过，请对照原文决定合不合。" },
+  interrupted: { chip: ["合并中断", "bad"], text: "上次合并写到一半中断了：点「合并」接着做完（不会多写一条），或等下次 Dreaming 自动续完。" }
+};
+
+/** What the automatic check found, in the reviewer's words. */
+function checkFindings(check) {
+  if (!check || check.pass) return null;
+  const rows = [
+    check.lost.length ? ["漏了", check.lost] : null,
+    check.added.length ? ["原文没有", check.added] : null,
+    check.missing.length ? ["没原样保留", check.missing.map((value) => `\`${value}\``)] : null,
+    !check.sameTopic ? ["话题", ["这几条不是同一件事"]] : null
+  ].filter(Boolean);
+  return h("div", { class: "care-merge__check small" },
+    check.reason ? h("p", null, check.reason) : null,
+    rows.length ? h("ul", null, rows.flatMap(([name, items]) => items.map((item) => h("li", null, h("span", { class: "muted" }, `${name}：`), item)))) : null);
+}
+
+function autoNote(merge) {
+  const state = MERGE_AUTO[merge.auto];
+  if (!state) return null;
+  return h("div", { class: "care-merge__auto stack" },
+    h("p", { class: "small" }, chip(...state.chip), " ", state.text),
+    checkFindings(merge.check));
+}
+
 function mergeCard(merge, app) {
   const path = (action) => `/api/merges/${encodeURIComponent(merge.id)}/${action}`;
   const accept = () => {
@@ -204,7 +239,7 @@ function mergeCard(merge, app) {
         h("label", { class: "field" }, h("span", { class: "field__label" }, "话题名"), fields.title),
         h("label", { class: "field" }, h("span", { class: "field__label" }, "核心陈述（会被直接注入）"), fields.statement),
         h("label", { class: "field" }, h("span", { class: "field__label" }, "其余事实（每行一条，agent 需要时读全文）"), fields.detail),
-        h("p", { class: "muted small" }, "原来那几条只是归档：觉得合错了，归档这条新记忆、在原记忆的详情页恢复它们即可。")),
+        h("p", { class: "muted small" }, "原来那几条只是归档：觉得合错了，在总览「最近整理」的合并记录里点「撤销」即可。")),
       apply: () => app.api.post(path("accept"), { apply: true, ...edits() }),
       onDone: (result) => {
         done(app, `已合并为 ${result.mergedLabel ?? "新记忆"}`);
@@ -223,6 +258,7 @@ function mergeCard(merge, app) {
   return h("article", { class: "care-item" },
     h("div", { class: "care-item__main" },
       h("p", { class: "care-merge__title" }, h("strong", null, merge.title), h("span", { class: "muted small" }, ` · ${merge.scopeName} · ${num(merge.members.length)} 条合成 1 条`)),
+      autoNote(merge),
       draftBox(merge),
       merge.reason ? h("p", { class: "muted small" }, merge.reason) : null,
       h("details", { class: "care-merge__members" },
@@ -241,11 +277,19 @@ function mergeCard(merge, app) {
 }
 
 function mergesSection(merges, app) {
+  const needed = merges.filter((merge) => MERGE_NEEDS_USER.has(merge.auto));
+  const automatic = merges.filter((merge) => !MERGE_NEEDS_USER.has(merge.auto));
+  const list = (items) => h("div", { class: "care-items" }, items.map((merge) => mergeCard(merge, app)));
   return panel({
     title: "合并建议",
-    hint: "同一个话题被 Dreaming 拆成了好几条，检索时互相挤占名额。每周起草一次合并稿；合并前请对照原文看看有没有丢信息。",
+    hint: "同一个话题被 Dreaming 拆成了好几条，检索时互相挤占名额。每周起草一次合并稿，另一个模型对照原文核对，通过的自动合并；没通过的才需要你看。",
     flush: true,
-    body: h("div", { class: "care-items" }, merges.map((merge) => mergeCard(merge, app)))
+    body: [
+      needed.length ? list(needed) : null,
+      automatic.length ? h("details", { class: "care-merge__automatic" },
+        h("summary", null, `自动处理中的 ${num(automatic.length)} 组（不用你处理，也可以手动合并或不合并）`),
+        list(automatic)) : null
+    ]
   });
 }
 
@@ -306,13 +350,14 @@ export default async function render({ root, app }) {
   app.setTitle("待处理");
   await load(root, () => app.api.get("/api/inbox"), (inbox) => {
     const total = inbox.rules.length + inbox.instructions.length + inbox.merges.length + inbox.reviewDue.length + inbox.parseErrors.length + inbox.conflicts.length;
-    const needed = total - inbox.rules.length;
+    const mergesWaiting = inbox.merges.filter((merge) => !MERGE_NEEDS_USER.has(merge.auto)).length;
+    const needed = total - inbox.rules.length - mergesWaiting;
     app.setTitle("待处理", needed ? `${num(needed)} 项等你处理` : inbox.rules.length ? "没有必须处理的事" : "");
     if (!total) {
       return panel({ body: h("div", { class: "care-calm" },
         icon("check", "care-calm__icon"),
         empty("没有需要处理的事",
-          "全局指令建议在每晚 Dreaming 之后出现，合并建议每周起草一次；待复核的记忆、无法读取的记忆文件和冲突一出现也会列在这里，侧栏的“待处理”会显示数量。")) });
+          "全局指令建议在每晚 Dreaming 之后出现，合并建议每周起草一次（自动核对没通过的才放这里）；待复核的记忆、无法读取的记忆文件和冲突一出现也会列在这里，侧栏的“待处理”会显示数量。")) });
     }
     return [
       inbox.rules.length ? rulesSection(inbox.rules, app) : null,
