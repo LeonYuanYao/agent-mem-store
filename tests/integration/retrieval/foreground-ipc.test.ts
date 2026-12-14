@@ -1367,3 +1367,83 @@ test("foreground retrieval forwards the host agent to Jev as state.current_agent
     await server.close();
   }
 });
+
+test("foreground retrieval omits memories already stated in long prompts before Jev, while keeping explicit M:<ref> requests (ADR-0206)", async () => {
+  const root = await mkdtemp("/tmp/memstore-prompt-echo-");
+  roots.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const vaultRoot = join(root, "vault");
+  await mkdir(runtimeRoot);
+  await writeFile(
+    join(runtimeRoot, "config.toml"),
+    "schema_version = 1\n[adapters]\nsession_start_injection = false\n[jev]\nenabled = true\nthreshold = 0.45\n"
+  );
+  vi.stubEnv("JEV_MODEL_API_KEY", "synthetic-test-key");
+  const memoryId = "msmem_123e4567-e89b-42d3-a456-426614174901";
+  const written = await writeCanonicalMemory({
+    runtimeRoot,
+    vaultRoot,
+    actor: "human",
+    memory: makeCanonicalMemory({
+      memoryId,
+      revisionId: "msrev_123e4567-e89b-42d3-a456-426614174901",
+      scope: { kind: "project", projectId },
+      body: "AgentScratchpad 的 MemStore 简报任务结束时，无论发送成功或失败，都要删除本次创建的简报文件及其他临时文件或临时文档，并确认简报文件已不存在。",
+      compact: "AgentScratchpad 的 MemStore 简报任务结束时，无论发送成功或失败，都要删除本次创建的简报文件及其他临时文件或临时文档，并确认简报文件已不存在。",
+      startup: "never"
+    })
+  });
+  await buildRetrievalIndex({ runtimeRoot, vaultRoot, adapter, builtAt: "2026-08-25T12:00:00.000Z" });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      questions: Record<string, unknown>;
+    };
+    const answers = Object.fromEntries(
+      Object.keys(body.questions).map((alias) => [alias, { type: "noul", noul: 0.9 }])
+    );
+    return Promise.resolve(Response.json({
+      model: "jev-1.13.0",
+      answers,
+      usage: { input_tokens: 100, output_tokens: 10 }
+    }));
+  });
+  const server = await startForegroundRetrievalServer({ runtimeRoot, vaultRoot, adapter });
+  const scheduledPrompt = "这是周一到周五 09:00 的 MemStore 记忆整理简报任务。1. 执行 memstore dream digest。5. 结束前清理：不管发送成功还是失败，都要删除本次创建的简报文件及其他临时文件或临时文档，并确认简报文件已不存在后再给最终回复。";
+  try {
+    const echoed = await requestForegroundRetrieval({
+      runtimeRoot,
+      event: "UserPromptSubmit",
+      projectId,
+      sessionId: "echo-session-1",
+      agent: "claude",
+      prompt: scheduledPrompt,
+      requestedAt: "2026-08-25T12:00:01.000Z"
+    });
+    expect(echoed).toMatchObject({ state: "empty", reason: "already_in_prompt" });
+    expect(fetcher).not.toHaveBeenCalled();
+
+    const db = await openRuntimeDatabase(runtimeRoot);
+    try {
+      expect(db.prepare(
+        "SELECT outcome, omission_reason FROM retrieval_receipt_items WHERE memory_id = ?"
+      ).get(memoryId)).toEqual({ outcome: "omitted", omission_reason: "already_in_prompt" });
+    } finally {
+      db.close();
+    }
+
+    // Explicit M:<ref> reference is preserved even when the prompt also restates the text.
+    const explicitRef = await requestForegroundRetrieval({
+      runtimeRoot,
+      event: "UserPromptSubmit",
+      projectId,
+      sessionId: "echo-session-2",
+      agent: "claude",
+      prompt: `请核对 M:${String(written.memoryRef)}：${scheduledPrompt}`,
+      requestedAt: "2026-08-25T12:00:02.000Z"
+    });
+    expect(explicitRef.state).toBe("completed");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally {
+    await server.close();
+  }
+});

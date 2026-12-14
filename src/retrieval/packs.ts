@@ -20,6 +20,11 @@ import {
   type ForegroundExecutionControl
 } from "./foreground-lane.js";
 import {
+  extractOverlapUnits,
+  isMemoryAlreadyInPrompt,
+  PROMPT_ECHO_MINIMUM_PROMPT_CHARS
+} from "./prompt-overlap.js";
+import {
   buildRetrievalSearchIndex,
   rowToIndexedMemory,
   snapshotMemoriesForProject,
@@ -1918,8 +1923,21 @@ async function prepareUserPromptShadowPackCore(
       reasons: [...item.reasons, "one_hop_relationship"]
     };
   });
+  // Deterministic prompt-echo filter (ADR-0206): omit automatic candidates whose compact and
+  // full text are already stated in the current prompt, preserving explicit M:<id> references.
+  const alreadyInPrompt = new Set<string>();
+  if (normalizedPrompt.length >= PROMPT_ECHO_MINIMUM_PROMPT_CHARS && !skipsPromptRetrieval(normalizedPrompt)) {
+    const promptUnits = extractOverlapUnits(normalizedPrompt);
+    for (const item of scored) {
+      if (item.directIdentity) continue;
+      if (isMemoryAlreadyInPrompt(promptUnits, item.memory.compactText, item.memory.standardText)) {
+        alreadyInPrompt.add(item.memory.memoryId);
+      }
+    }
+  }
   const ranked = scored.filter((item) => item.band !== "weak")
     .filter((item) => !epoch.injectedRevisions.has(`${item.memory.memoryId}:${item.memory.revisionId}`))
+    .filter((item) => !alreadyInPrompt.has(item.memory.memoryId))
     .filter((item) => !postSoft || (
       item.score >= 5 && item.primaryAnchor &&
       (item.memory.authority === "human_authored" || tierFor(item.memory, request.projectId) !== "normal")
@@ -2016,6 +2034,7 @@ async function prepareUserPromptShadowPackCore(
     const candidateLimit = request.jevCandidateLimit ?? JEV_CANDIDATE_LIMIT;
     const sent = new Set(selected.map((item) => item.memoryId));
     const pool = scored.filter((item) => !sent.has(item.memory.memoryId) &&
+      !alreadyInPrompt.has(item.memory.memoryId) &&
       !epoch.injectedRevisions.has(`${item.memory.memoryId}:${item.memory.revisionId}`))
       .sort((left, right) => right.fusedScore - left.fusedScore ||
         right.rankingSimilarity - left.rankingSimilarity ||
@@ -2159,15 +2178,18 @@ async function prepareUserPromptShadowPackCore(
     score: item.score,
     reasons: [...item.reasons, ...(poolForJev.has(item.memory.memoryId) ? ["jev_pool_candidate"] : []),
       ...(jevScores.has(item.memory.memoryId) ? [`jev_score:${String(jevScores.get(item.memory.memoryId))}`] : [])],
-    omissionReason: item.band === "weak"
-      ? promptOmissionReasons.get(item.memory.memoryId) ?? "weak_relevance"
-      : epoch.injectedRevisions.has(`${item.memory.memoryId}:${item.memory.revisionId}`)
-        ? "already_present"
-        : postSoft && !(item.score >= 5 && item.primaryAnchor &&
-          (item.memory.authority === "human_authored" || tierFor(item.memory, request.projectId) !== "normal"))
-          ? "post_soft_ineligible"
-          : promptOmissionReasons.get(item.memory.memoryId) ?? "item_limit"
+    omissionReason: epoch.injectedRevisions.has(`${item.memory.memoryId}:${item.memory.revisionId}`)
+      ? "already_present"
+      : alreadyInPrompt.has(item.memory.memoryId)
+        ? "already_in_prompt"
+        : item.band === "weak"
+          ? promptOmissionReasons.get(item.memory.memoryId) ?? "weak_relevance"
+          : postSoft && !(item.score >= 5 && item.primaryAnchor &&
+            (item.memory.authority === "human_authored" || tierFor(item.memory, request.projectId) !== "normal"))
+            ? "post_soft_ineligible"
+            : promptOmissionReasons.get(item.memory.memoryId) ?? "item_limit"
   }));
+  const relevantAlreadyInPrompt = scored.some((item) => item.band !== "weak" && alreadyInPrompt.has(item.memory.memoryId));
   const emptyReason = selected.length > 0
     ? undefined
     : jev?.state === "filtered" ? "jev_no_relevant_memory"
@@ -2180,6 +2202,8 @@ async function prepareUserPromptShadowPackCore(
         ? "hard_limit_blocked"
       : relevantBeforeRepeat && epoch.injectedRevisions.size > 0
         ? "already_present"
+      : relevantAlreadyInPrompt
+        ? "already_in_prompt"
         : postSoft ? "soft_target_restricted" : "no_relevant_memory";
   await request.foregroundControl?.checkpoint("before_prompt_receipt");
   const receipt = await recordAutomaticReceipt({

@@ -36,6 +36,15 @@ audits. Non-Codex events and non-prompt payloads (such as `msexplicit_*` file ex
 events) are skipped rather than retried. See
 [ADR-0202](../../docs/adr/0202-stop-background-shadow-evaluation-in-active-installations.md).
 
+`prompt-overlap.ts` deterministically suppresses automatic user-prompt candidates
+whose compact and full `standardText` are both already largely contained in the
+current prompt (`>= 45%` normalized token/CJK-bigram containment on prompts of
+at least 100 characters and memories of at least 12 units), while preserving
+explicit `M:<id>` references. Omitted items are recorded with
+`omissionReason = "already_in_prompt"` before Jev so scheduled-task echoes do
+not consume Jev slots or repeat prompt instructions. See
+[ADR-0206](../../docs/adr/0206-suppress-memories-already-stated-in-prompt.md).
+
 jev.ts provides a separate, opt-in UserPromptSubmit filter after the local pack
 has been selected. foreground-ipc.ts owns its lifetime and short failure cooldown.
 It is disabled by default and falls back to the unchanged local pack when

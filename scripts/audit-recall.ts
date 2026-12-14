@@ -24,7 +24,7 @@ import { inspectUserPromptScoring } from "../src/retrieval/packs.js";
 import { loadRetrievalSnapshot } from "../src/retrieval/snapshot.js";
 import { labelRelevance, type Label } from "./lib/relevance-labels.js";
 
-type Stage = "injected" | "already_present" | "jev_rejected" | "limit" | "jev_unavailable" | "local_weak" | "unavailable" | "not_examined";
+type Stage = "injected" | "already_present" | "already_in_prompt" | "jev_rejected" | "limit" | "jev_unavailable" | "local_weak" | "unavailable" | "not_examined";
 type Scope = "global" | "project";
 interface Pair { memoryId: string; memoryRef: number | null; text: string; stage: Stage; jevScore?: number; scope?: Scope; label?: Label }
 interface AuditCase { id: string; at: string; agent?: string; prompt: string; recent: string[]; candidates: Pair[] }
@@ -55,6 +55,7 @@ function stageOf(item: { outcome: string; omission: string | null } | undefined)
   if (item.outcome === "selected") return "injected";
   switch (item.omission) {
     case "already_present": return "already_present";
+    case "already_in_prompt": return "already_in_prompt";
     case "jev_below_threshold": return "jev_rejected";
     case "unfiltered_low_confidence": return "jev_unavailable";
     case "weak_relevance": return "local_weak";
@@ -138,7 +139,7 @@ async function buildCases(): Promise<AuditCase[]> {
 }
 
 const stageNames: Record<Stage, string> = {
-  injected: "已注入", already_present: "已在上下文里", jev_rejected: "被 Jev 拒绝", limit: "被条数或预算挤掉",
+  injected: "已注入", already_present: "已在上下文里", already_in_prompt: "提示词已写明", jev_rejected: "被 Jev 拒绝", limit: "被条数或预算挤掉",
   jev_unavailable: "Jev 不可用时被保守过滤", local_weak: "没进 Jev 候选（本地排序靠后）", unavailable: "没有可注入的摘要", not_examined: "没进入候选"
 };
 
@@ -146,7 +147,7 @@ function report(cases: AuditCase[], labeling: { readonly batches: number; readon
   const percent = (part: number, whole: number): string => whole === 0 ? "-" : `${(100 * part / whole).toFixed(1)}%`;
   const pairs = cases.flatMap(entry => entry.candidates.filter(pair => pair.label !== undefined).map(pair => ({ entry, pair })));
   const relevant = pairs.filter(({ pair }) => pair.label === "relevant");
-  const served = (stage: Stage): boolean => stage === "injected" || stage === "already_present";
+  const served = (stage: Stage): boolean => stage === "injected" || stage === "already_present" || stage === "already_in_prompt";
   const stages = Object.fromEntries((Object.keys(stageNames) as Stage[]).map(stage => [stage, relevant.filter(({ pair }) => pair.stage === stage).length]));
   const injected = pairs.filter(({ pair }) => pair.stage === "injected");
   const promptsWithRelevant = new Set(relevant.map(({ entry }) => entry.id));
