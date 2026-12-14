@@ -71,7 +71,9 @@ async function buildCases(): Promise<AuditCase[]> {
     .map(row => [String(row.memory_id), { ref: typeof row.memory_ref === "number" ? row.memory_ref : null, scope: String(row.scope_kind) as Scope,
       ...frontmatterAndBody(String(row.canonical_path)) }]));
   const receipts = database.prepare(`SELECT receipt_id, created_at, caller_identity, project_id, normalized_query, empty_reason FROM retrieval_receipts
-    WHERE caller_kind = 'user_prompt' AND created_at >= ? AND project_id IS NOT NULL ORDER BY created_at`).all(since);
+    WHERE caller_kind = 'user_prompt' AND created_at >= ? AND project_id IS NOT NULL
+      AND receipt_id NOT IN (SELECT receipt_id FROM shadow_event_evaluations WHERE receipt_id IS NOT NULL)
+    ORDER BY created_at`).all(since);
   const itemsOf = database.prepare("SELECT memory_id, outcome, omission_reason, reasons_json FROM retrieval_receipt_items WHERE receipt_id = ?");
   const history = new Map<string, string[]>();
   const pool: { id: string; at: string; project: string; prompt: string; recent: string[] }[] = [];

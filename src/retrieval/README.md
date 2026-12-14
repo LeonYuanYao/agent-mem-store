@@ -28,6 +28,14 @@ index.ts builds indexes; snapshot.ts loads immutable search data; recall.ts serv
 
 Writes indexes, receipts, attempt records and irrelevant feedback. index-coordinator.ts handles publication; receipt-retention.ts handles historical receipts. judge.ts owns the explicit retrieval judge; do not move it into every hook call.
 
+`shadow-worker.ts` evaluates captured Codex `SessionStart`/`UserPromptSubmit` events only
+in Shadow-mode installations; Active installations (recorded in `install/setup.json` or an
+active `cutover/*/manifest.json`) settle any legacy `retrying` rows once and skip
+background Shadow replay so unfiltered receipts never pollute live `context_epochs` or
+audits. Non-Codex events and non-prompt payloads (such as `msexplicit_*` file extraction
+events) are skipped rather than retried. See
+[ADR-0202](../../docs/adr/0202-stop-background-shadow-evaluation-in-active-installations.md).
+
 jev.ts provides a separate, opt-in UserPromptSubmit filter after the local pack
 has been selected. foreground-ipc.ts owns its lifetime and short failure cooldown.
 It is disabled by default and falls back to the unchanged local pack when

@@ -1,3 +1,5 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { z } from "zod";
 
 import { readCapturedEvent } from "../capture/index.js";
@@ -7,6 +9,102 @@ import {
   prepareSessionStartShadowPack,
   prepareUserPromptShadowPack
 } from "./packs.js";
+
+const setupRecordSchema = z.object({
+  schemaVersion: z.literal(1),
+  requestedMode: z.enum(["active", "shadow"]),
+  recordedAt: z.iso.datetime()
+});
+
+const activeCutoverSchema = z.object({
+  schemaVersion: z.literal(1),
+  state: z.literal("active"),
+  appliedAt: z.iso.datetime()
+});
+
+const shadowPromptPayloadSchema = z.object({
+  prompt: z.string()
+});
+
+function isExplicitExtractionPayload(payload: unknown): boolean {
+  return typeof payload === "object" && payload !== null &&
+    "explicitExtraction" in payload && payload.explicitExtraction === true;
+}
+
+/**
+ * True when the runtime is in Active foreground-injection mode (ADR-0202):
+ * setup recorded Active, or an Active cutover manifest is newer than any
+ * recorded Shadow choice. Background Shadow evaluation must not synthesize
+ * unfiltered receipts or context epochs for an Active installation.
+ */
+async function isActiveInstallation(runtimeRoot: string): Promise<boolean> {
+  const root = resolve(runtimeRoot);
+  let setupRecord: z.infer<typeof setupRecordSchema> | undefined;
+  try {
+    const raw = await readFile(join(root, "install", "setup.json"), "utf8");
+    const parsed = setupRecordSchema.safeParse(JSON.parse(raw));
+    if (parsed.success) setupRecord = parsed.data;
+  } catch {
+    // Missing or unreadable setup.json falls through to cutover manifests.
+  }
+  if (setupRecord?.requestedMode === "active") return true;
+  const cutoverRoot = join(root, "cutover");
+  const directories = await readdir(cutoverRoot, { withFileTypes: true }).catch(() => []);
+  let latestActiveCutoverAt: string | undefined;
+  for (const entry of directories) {
+    if (!entry.isDirectory()) continue;
+    try {
+      const raw = await readFile(join(cutoverRoot, entry.name, "manifest.json"), "utf8");
+      const parsed = activeCutoverSchema.safeParse(JSON.parse(raw));
+      if (parsed.success && (latestActiveCutoverAt === undefined || parsed.data.appliedAt > latestActiveCutoverAt)) {
+        latestActiveCutoverAt = parsed.data.appliedAt;
+      }
+    } catch {
+      // Ignore incomplete, rolled-back or malformed manifests.
+    }
+  }
+  if (latestActiveCutoverAt === undefined) return false;
+  return setupRecord === undefined || latestActiveCutoverAt > setupRecord.recordedAt;
+}
+
+/**
+ * Settles any pre-existing retrying rows left over before Active mode stopped
+ * Shadow evaluation, using a read-only probe first so idle workers take no lock.
+ */
+async function settleRetryingShadowEvaluationsForActiveInstallation(
+  runtimeRoot: string,
+  now: string
+): Promise<ShadowEvaluationResult | undefined> {
+  const database = await openRuntimeDatabase(runtimeRoot);
+  try {
+    const pending = database.prepare(
+      `SELECT event_id FROM shadow_event_evaluations
+       WHERE state = 'retrying'
+       ORDER BY updated_at, event_id
+       LIMIT 1`
+    ).get();
+    if (pending === undefined) return undefined;
+    database.exec("BEGIN IMMEDIATE");
+    const result = database.prepare(
+      `UPDATE shadow_event_evaluations
+       SET state = 'skipped', last_error_code = 'active_installation',
+           next_retry_at = NULL, updated_at = ?
+       WHERE state = 'retrying'`
+    ).run(now);
+    database.exec("COMMIT");
+    if (result.changes === 0) return undefined;
+    return {
+      state: "skipped",
+      eventId: z.string().parse(pending.event_id),
+      reason: "active_installation"
+    };
+  } catch (error) {
+    if (database.isTransaction) database.exec("ROLLBACK");
+    throw error;
+  } finally {
+    database.close();
+  }
+}
 
 type ShadowEvaluationResult =
   | { readonly state: "empty" }
@@ -77,6 +175,8 @@ async function claimNextShadowEvent(runtimeRoot: string, now: string): Promise<s
     LEFT JOIN foreground_event_reservations AS foreground
       ON foreground.event_id = capture.event_id
     WHERE capture.event_kind IN ('SessionStart', 'UserPromptSubmit')
+      AND capture.agent = 'codex'
+      AND (capture.event_id NOT LIKE 'msexplicit_%' OR evaluation.state = 'retrying')
       AND (
         evaluation.event_id IS NULL OR
         (evaluation.state = 'retrying' AND evaluation.next_retry_at <= ?) OR
@@ -190,6 +290,10 @@ export async function runNextShadowEvaluation(request: {
   readonly now: string;
 }): Promise<ShadowEvaluationResult> {
   const now = z.iso.datetime().parse(request.now);
+  if (await isActiveInstallation(request.runtimeRoot)) {
+    const settled = await settleRetryingShadowEvaluationsForActiveInstallation(request.runtimeRoot, now);
+    return settled ?? { state: "empty" };
+  }
   const eventId = await claimNextShadowEvent(request.runtimeRoot, now);
   if (eventId === undefined) return { state: "empty" };
   try {
@@ -198,6 +302,17 @@ export async function runNextShadowEvaluation(request: {
       // Retention may have removed an old payload; there is nothing left to evaluate.
       await finishShadowEvaluation({ runtimeRoot: request.runtimeRoot, eventId, state: "skipped", errorCode: "payload_unavailable", updatedAt: now });
       return { state: "skipped", eventId, reason: "payload_unavailable" };
+    }
+    if (event.agent !== "codex" || event.eventId.startsWith("msexplicit_")) {
+      const reason = "not_shadow_eligible";
+      await finishShadowEvaluation({
+        runtimeRoot: request.runtimeRoot,
+        eventId,
+        state: "skipped",
+        errorCode: reason,
+        updatedAt: now
+      });
+      return { state: "skipped", eventId, reason };
     }
     if (await foregroundDeliveryFailed(request.runtimeRoot, eventId)) {
       const reason = "foreground_delivery_failed";
@@ -233,6 +348,18 @@ export async function runNextShadowEvaluation(request: {
       });
       receiptId = pack.receiptId;
     } else if (event.eventKind === "UserPromptSubmit") {
+      const parsedPayload = shadowPromptPayloadSchema.safeParse(event.payload);
+      if (!parsedPayload.success || isExplicitExtractionPayload(event.payload)) {
+        const reason = "non_prompt_payload";
+        await finishShadowEvaluation({
+          runtimeRoot: request.runtimeRoot,
+          eventId,
+          state: "skipped",
+          errorCode: reason,
+          updatedAt: now
+        });
+        return { state: "skipped", eventId, reason };
+      }
       if (!(await hasActiveEpoch(request.runtimeRoot, event.sessionId))) {
         const startup = await prepareSessionStartShadowPack({
           runtimeRoot: request.runtimeRoot,
@@ -245,13 +372,12 @@ export async function runNextShadowEvaluation(request: {
           throw new Error("Shadow startup receipt was not recorded.");
         }
       }
-      const payload = z.object({ prompt: z.string() }).parse(event.payload);
       const pack = await prepareUserPromptShadowPack({
         runtimeRoot: request.runtimeRoot,
         vaultRoot: request.vaultRoot,
         projectId: event.projectId,
         sessionId: event.sessionId,
-        prompt: payload.prompt,
+        prompt: parsedPayload.data.prompt,
         signals: { files: [], symbols: [], errors: [], commands: [] },
         adapter: request.adapter,
         requestedAt: event.occurredAt

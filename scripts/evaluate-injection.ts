@@ -59,7 +59,9 @@ async function buildCases(): Promise<Case[]> {
     .map(row => [String(row.memory_id), { ref: typeof row.memory_ref === "number" ? row.memory_ref : null, path: String(row.canonical_path) }]));
   const receipts = database.prepare(`SELECT receipt_id, created_at, caller_identity, project_id, normalized_query, empty_reason,
       json_extract(timing_json, '$.jev.state') AS jev FROM retrieval_receipts
-    WHERE caller_kind = 'user_prompt' AND created_at >= ? AND project_id IS NOT NULL ORDER BY created_at`).all(since);
+    WHERE caller_kind = 'user_prompt' AND created_at >= ? AND project_id IS NOT NULL
+      AND receipt_id NOT IN (SELECT receipt_id FROM shadow_event_evaluations WHERE receipt_id IS NOT NULL)
+    ORDER BY created_at`).all(since);
   const items = database.prepare(`SELECT memory_id, outcome, reasons_json FROM retrieval_receipt_items
     WHERE receipt_id = ? AND reasons_json LIKE '%jev_score%'`);
   const history = new Map<string, string[]>();

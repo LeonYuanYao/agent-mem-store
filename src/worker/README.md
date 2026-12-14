@@ -34,7 +34,7 @@ Owns scheduling order and adapter composition, not a second copy of each domain'
 
 ## Invariants and change risks
 
-Keep idle iterations low-write and protect foreground work. Open long-running turns are not automatically actionable batches. Respect leases, retry times and idempotency; success must follow persisted completion.
+Keep idle iterations low-write and protect foreground work. Open long-running turns are not automatically actionable batches. Respect leases, retry times and idempotency; success must follow persisted completion. In Active installations, the Shadow evaluation step skips new events via a read-only check after settling any legacy retrying rows so idle backoff is preserved (ADR-0202).
 
 Human-only injection mode stops new Hook capture, not existing background work.
 With `[dreaming].enabled`, captured events are handed to the nightly run: the Worker
