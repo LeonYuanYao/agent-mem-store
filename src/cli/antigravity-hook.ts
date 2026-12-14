@@ -134,6 +134,7 @@ async function handleEvent(root: string, eventName: string, raw: unknown): Promi
     event: kind,
     projectId: result.projectId,
     sessionId,
+    agent: "antigravity",
     ...(result.captured ? { eventId: result.eventId } : {}),
     ...(kind === "UserPromptSubmit" ? { prompt } : {}),
     requestedAt: new Date().toISOString(),

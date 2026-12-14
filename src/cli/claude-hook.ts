@@ -103,6 +103,7 @@ export async function runClaudeHook(eventSource: unknown): Promise<void> {
       event,
       projectId: result.projectId,
       sessionId,
+      agent: "claude",
       ...(result.captured ? { eventId: result.eventId } : {}),
       ...(event === "UserPromptSubmit" ? { prompt } : {}),
       requestedAt: new Date().toISOString(),

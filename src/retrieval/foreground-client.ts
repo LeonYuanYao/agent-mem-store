@@ -24,6 +24,7 @@ export async function requestForegroundRetrieval(request: {
   readonly event: "SessionStart" | "UserPromptSubmit";
   readonly projectId: string;
   readonly sessionId: string;
+  readonly agent?: string;
   readonly eventId?: string;
   readonly turnId?: string;
   readonly prompt?: string;
@@ -46,6 +47,7 @@ export async function requestForegroundRetrieval(request: {
         event: request.event,
         projectId: request.projectId,
         sessionId: request.sessionId,
+        ...(request.agent === undefined ? {} : { agent: request.agent }),
         requestedAt: request.requestedAt,
         deadlineAt,
         ...(request.eventId === undefined ? {} : { eventId: request.eventId })
@@ -56,6 +58,7 @@ export async function requestForegroundRetrieval(request: {
         event: request.event,
         projectId: request.projectId,
         sessionId: request.sessionId,
+        ...(request.agent === undefined ? {} : { agent: request.agent }),
         ...(request.eventId === undefined ? {} : { eventId: request.eventId }),
         prompt: request.prompt ?? "",
         ...(request.turnId === undefined ? {} : { turnId: request.turnId }),

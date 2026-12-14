@@ -1567,6 +1567,8 @@ export interface UserPromptShadowPackRequest {
   readonly vaultRoot: string;
   readonly projectId: string;
   readonly sessionId: string;
+  /** Host coding assistant name/slug (e.g. "claude", "codex", "antigravity"), forwarded to Jev (ADR-0205). */
+  readonly agent?: string;
   readonly prompt: string;
   readonly recentPrompts?: readonly string[];
   readonly conversation?: ConversationView;
@@ -2048,6 +2050,7 @@ async function prepareUserPromptShadowPackCore(
     const detailById = new Map(scored.map((entry) => [entry.memory.memoryId, entry.memory]));
     const judgment = await request.relevanceFilter.filter({
       prompt: normalizedPrompt,
+      ...(request.agent === undefined ? {} : { agent: request.agent }),
       // Local semantic history keeps its existing gate. Jev independently
       // budgets role-labeled context, including short continuation requests.
       recentPrompts: [...recentPromptContext].reverse(),

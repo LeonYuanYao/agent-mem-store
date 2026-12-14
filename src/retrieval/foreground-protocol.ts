@@ -10,6 +10,7 @@ const commonRequestSchema = z.object({
   requestId: z.string().min(1),
   projectId: z.string().min(1),
   sessionId: z.string().min(1),
+  agent: z.string().min(1).optional(),
   requestedAt: z.iso.datetime(),
   deadlineAt: z.iso.datetime(),
   eventId: z.string().min(1).optional()

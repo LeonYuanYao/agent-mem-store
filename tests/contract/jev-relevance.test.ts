@@ -454,3 +454,25 @@ test("details fall back to compacts, longest first, until a large request fits i
   expect(bodies[0]).toContain("compact 11");
   expect(bodies[0]).toContain("detail 0 ");
 });
+
+test("host agent is sent as state.current_agent with host applicability guidance and omitted when absent", async () => {
+  const bodies: Array<{ state: Record<string, unknown>; questions: Record<string, { instructions: { question: string } }> }> = [];
+  const fetcher = vi.fn<typeof fetch>((_url, init) => {
+    const body = typeof init?.body === "string" ? init.body : "{}";
+    bodies.push(JSON.parse(body) as (typeof bodies)[number]);
+    return Promise.resolve(response([0.7, 0.1]));
+  });
+  const judge = filter(fetcher);
+
+  await judge.filter({ ...input(), agent: "claude" });
+  await judge.filter({ ...input(), agent: "codex" });
+  await judge.filter({ ...input(), agent: "antigravity" });
+  await judge.filter(input());
+
+  expect(bodies[0]?.state.current_agent).toBe("Claude Code");
+  expect(bodies[0]?.questions.c1?.instructions.question).toContain("current_agent");
+  expect(bodies[1]?.state.current_agent).toBe("Codex");
+  expect(bodies[2]?.state.current_agent).toBe("Antigravity");
+  expect("current_agent" in (bodies[3]?.state ?? {})).toBe(false);
+  expect(bodies[3]?.questions.c1?.instructions.question).not.toContain("current_agent");
+});

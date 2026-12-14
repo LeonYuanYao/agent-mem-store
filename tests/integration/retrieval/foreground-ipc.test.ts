@@ -1325,3 +1325,45 @@ test("first-prompt recent work piggybacks on the single foreground Jev call and 
     await server.close();
   }
 });
+
+test("foreground retrieval forwards the host agent to Jev as state.current_agent (ADR-0205)", async () => {
+  const location = await fixture();
+  await writeFile(
+    join(location.runtimeRoot, "config.toml"),
+    "schema_version = 1\n[adapters]\nsession_start_injection = false\n[jev]\nenabled = true\nthreshold = 0.45\n"
+  );
+  vi.stubEnv("JEV_MODEL_API_KEY", "synthetic-test-key");
+  const seenStates: Array<Record<string, unknown>> = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+      state: Record<string, unknown>;
+      questions: Record<string, unknown>;
+    };
+    seenStates.push(body.state);
+    const answers = Object.fromEntries(
+      Object.keys(body.questions).map((alias) => [alias, { type: "noul", noul: 0.9 }])
+    );
+    return Promise.resolve(Response.json({
+      model: "jev-1.13.0",
+      answers,
+      usage: { input_tokens: 100, output_tokens: 10 }
+    }));
+  });
+  const server = await startForegroundRetrievalServer({ ...location, adapter });
+  try {
+    const response = await requestForegroundRetrieval({
+      runtimeRoot: location.runtimeRoot,
+      event: "UserPromptSubmit",
+      projectId,
+      sessionId: "host-agent-session",
+      agent: "antigravity",
+      prompt: "SQLite WAL queue recovery",
+      requestedAt: "2026-08-25T12:00:00.000Z"
+    });
+    expect(response.state).toBe("completed");
+    expect(seenStates).toHaveLength(1);
+    expect(seenStates[0]?.current_agent).toBe("Antigravity");
+  } finally {
+    await server.close();
+  }
+});

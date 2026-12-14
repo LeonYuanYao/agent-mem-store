@@ -132,6 +132,7 @@ export async function runCodexHook(eventSource: unknown): Promise<void> {
         event,
         projectId: result.projectId,
         sessionId: activeInput.session_id,
+        agent: "codex",
         ...(activeInput.turn_id === undefined ? {} : { turnId: activeInput.turn_id }),
         ...(result.captured ? { eventId: result.eventId } : {}),
         ...(event === "UserPromptSubmit" ? { prompt: activeInput.prompt ?? "" } : {}),

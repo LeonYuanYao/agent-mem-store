@@ -41,8 +41,14 @@ has been selected. foreground-ipc.ts owns its lifetime and short failure cooldow
 It is disabled by default and falls back to the unchanged local pack when
 unconfigured or unavailable. A valid all-rejected result stays empty. packs.ts
 filters before rendering and recording epoch tokens/deduplication, and records
-provider telemetry under receipt `timings.jev`. SessionStart and explicit recall
-do not invoke Jev. See [ADR-0135](../../docs/adr/0135-add-opt-in-jev-automatic-relevance-filter.md).
+provider telemetry under receipt `timings.jev`. Host hooks forward `agent`
+(`"claude"`, `"codex"`, `"antigravity"`) on the foreground request so `jev.ts`
+sets `state.current_agent` (`"Claude Code"`, `"Codex"`, `"Antigravity"`) and
+rejects style/behavior rules restricted to a different coding assistant while
+keeping rules about invoking, delegating to, or configuring another assistant
+(ADR-0205). SessionStart and explicit recall do not invoke Jev. See
+[ADR-0135](../../docs/adr/0135-add-opt-in-jev-automatic-relevance-filter.md) and
+[ADR-0205](../../docs/adr/0205-pass-host-agent-to-jev-relevance-filtering.md).
 
 With Jev enabled, one request judges up to 18 candidates: the local selection first,
 then the next candidates by reciprocal rank fusion of their semantic and BM25 ranks

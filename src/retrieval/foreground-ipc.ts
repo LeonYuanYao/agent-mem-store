@@ -121,6 +121,7 @@ async function prepareResponse(request: ForegroundRequest, options: {
           vaultRoot: options.vaultRoot,
           projectId: request.projectId,
           sessionId: request.sessionId,
+          ...(request.agent === undefined ? {} : { agent: request.agent }),
           prompt: request.prompt,
           recentPrompts: options.recentPrompts,
           conversation: options.conversation,

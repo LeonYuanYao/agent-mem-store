@@ -27,7 +27,7 @@ import { labelRelevance, type Label } from "./lib/relevance-labels.js";
 type Stage = "injected" | "already_present" | "jev_rejected" | "limit" | "jev_unavailable" | "local_weak" | "unavailable" | "not_examined";
 type Scope = "global" | "project";
 interface Pair { memoryId: string; memoryRef: number | null; text: string; stage: Stage; jevScore?: number; scope?: Scope; label?: Label }
-interface AuditCase { id: string; at: string; prompt: string; recent: string[]; candidates: Pair[] }
+interface AuditCase { id: string; at: string; agent?: string; prompt: string; recent: string[]; candidates: Pair[] }
 
 const { values } = parseArgs({ options: {
   since: { type: "string" }, out: { type: "string" }, sample: { type: "string", default: "40" }, neighbors: { type: "string", default: "12" },
@@ -74,16 +74,24 @@ async function buildCases(): Promise<AuditCase[]> {
     WHERE caller_kind = 'user_prompt' AND created_at >= ? AND project_id IS NOT NULL
       AND receipt_id NOT IN (SELECT receipt_id FROM shadow_event_evaluations WHERE receipt_id IS NOT NULL)
     ORDER BY created_at`).all(since);
+  const sessionAgents = new Map(database.prepare(
+    "SELECT session_id, agent FROM capture_events WHERE agent IS NOT NULL AND agent != '' GROUP BY session_id"
+  ).all().map(row => [String(row.session_id), String(row.agent)]));
   const itemsOf = database.prepare("SELECT memory_id, outcome, omission_reason, reasons_json FROM retrieval_receipt_items WHERE receipt_id = ?");
   const history = new Map<string, string[]>();
-  const pool: { id: string; at: string; project: string; prompt: string; recent: string[] }[] = [];
+  const pool: { id: string; at: string; agent?: string; project: string; prompt: string; recent: string[] }[] = [];
   for (const row of receipts) {
     const prompt = String(row.normalized_query ?? "").trim();
     const caller = String(row.caller_identity);
+    const sessionId = caller.startsWith("session:") ? caller.slice("session:".length) : caller;
+    const agent = sessionAgents.get(sessionId);
     const recent = history.get(caller) ?? [];
     const skipped = ["agent_notification", "continuation_only", "empty_prompt"].includes(String(row.empty_reason ?? ""));
     if (prompt !== "" && !skipped && !isAgentNotification(prompt)) {
-      pool.push({ id: String(row.receipt_id), at: String(row.created_at), project: String(row.project_id), prompt, recent: [...recent] });
+      pool.push({
+        id: String(row.receipt_id), at: String(row.created_at), ...(agent === undefined ? {} : { agent }),
+        project: String(row.project_id), prompt, recent: [...recent]
+      });
       history.set(caller, [prompt, ...recent].slice(0, 3));
     }
   }
@@ -116,7 +124,12 @@ async function buildCases(): Promise<AuditCase[]> {
       return [{ memoryId, memoryRef: memory.ref, text: memory.body, stage: stageOf(item), scope: memory.scope,
         ...(item !== undefined && Number.isFinite(item.jevScore) ? { jevScore: item.jevScore } : {}) }];
     });
-    if (candidates.length > 0) cases.push({ id: entry.id, at: entry.at, prompt: entry.prompt, recent: entry.recent, candidates });
+    if (candidates.length > 0) {
+      cases.push({
+        id: entry.id, at: entry.at, ...(entry.agent === undefined ? {} : { agent: entry.agent }),
+        prompt: entry.prompt, recent: entry.recent, candidates
+      });
+    }
   }
   database.close();
   await loaded.dispose();
