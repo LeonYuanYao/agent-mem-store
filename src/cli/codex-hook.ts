@@ -1,5 +1,5 @@
 import { readDreamingConfiguration } from "../dreaming/config.js";
-import { firstPromptRecentWork, recentWorkDisplay } from "../dreaming/recent-work.js";
+import { recentWorkDisplay } from "../dreaming/recent-work.js";
 import { resolve } from "node:path";
 import { text as consumeText } from "node:stream/consumers";
 import { z } from "zod";
@@ -139,10 +139,9 @@ export async function runCodexHook(eventSource: unknown): Promise<void> {
         timeoutMilliseconds: Math.max(1, Math.min(1500, Math.floor(hookDeadlineAt - performance.now() - 75)))
       });
       if (watchdogExpired()) return;
-      // The first prompt of a Session also gets where the Project's recent Sessions left off (ADR-0164).
-      const recent = event === "UserPromptSubmit"
-        ? await firstPromptRecentWork({ runtimeRoot: resolve(runtimeRoot), projectId: result.projectId, sessionId: activeInput.session_id,
-          now: new Date().toISOString(), configuration: await readDreamingConfiguration(resolve(runtimeRoot)) }).catch(() => undefined)
+      // Relevant first-prompt recent work is filtered on the same foreground Jev call (ADR-0204).
+      const recent = foreground.state === "completed" || foreground.state === "empty"
+        ? foreground.recentWork
         : undefined;
       const retrieved = foreground.state === "completed" ? foreground.text.trim() : "";
       if (retrieved !== "" || recent !== undefined) {

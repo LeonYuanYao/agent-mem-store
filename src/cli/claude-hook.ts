@@ -11,7 +11,7 @@ import { isAgentNotification, userPromptText } from "../contracts/prompt-text.js
 import { MemStoreCommandError } from "../contracts/envelope.js";
 import { classifyLocalSensitivity } from "../contracts/sensitivity.js";
 import { readDreamingConfiguration } from "../dreaming/config.js";
-import { firstPromptRecentWork, recentWorkDisplay } from "../dreaming/recent-work.js";
+import { recentWorkDisplay } from "../dreaming/recent-work.js";
 import { boundConversationMessage } from "../retrieval/conversation-cache.js";
 import { requestForegroundRetrieval, sendForegroundContextUpdate } from "../retrieval/foreground-client.js";
 
@@ -108,10 +108,9 @@ export async function runClaudeHook(eventSource: unknown): Promise<void> {
       requestedAt: new Date().toISOString(),
       timeoutMilliseconds: Math.max(1, Math.min(1_500, Math.floor(deadlineAt - performance.now() - 75)))
     });
-    // The first prompt of a Session also gets where the Project's recent Sessions left off (ADR-0164).
-    const recent = event === "UserPromptSubmit"
-      ? await firstPromptRecentWork({ runtimeRoot: root, projectId: result.projectId, sessionId, now: new Date().toISOString(), configuration: dreaming })
-        .catch(() => undefined)
+    // Relevant first-prompt recent work is filtered on the same foreground Jev call (ADR-0204).
+    const recent = foreground.state === "completed" || foreground.state === "empty"
+      ? foreground.recentWork
       : undefined;
     const retrieved = foreground.state === "completed" ? foreground.text.trim() : "";
     if (retrieved === "" && recent === undefined) { notice(); return; }

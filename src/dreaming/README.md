@@ -37,7 +37,7 @@ The Worker reads `[dreaming]` each iteration ([config.ts](config.ts)); an unknow
 
 ## State and side effects
 
-Migration 0067 owns `dream_runs`, `dream_sessions`, `dream_chunks`, `dream_candidates` and `dream_items` (0078 adds `appraisal_json`; 0079 adds the `suggest` tier, used by runs between ADR-0191 and ADR-0193, whose outcome is `apply_state` `accepted` or `dismissed`). Each Session is claimed by exactly one run. Per-run files (repository map, `msverify` wrapper) live under `<runtime>/state/dreaming/<run>/`. Recent-work notes (`recent_work_notes`) are delivered at most once per Session via exclusive marker files under `<runtime>/state/recent-work-shown/` pruned after `recent_work_days` (ADR-0164, ADR-0203). In shadow mode reports are the only Vault writes; apply mode also writes Memory (ADR-0148).
+Migration 0067 owns `dream_runs`, `dream_sessions`, `dream_chunks`, `dream_candidates` and `dream_items` (0078 adds `appraisal_json`; 0079 adds the `suggest` tier, used by runs between ADR-0191 and ADR-0193, whose outcome is `apply_state` `accepted` or `dismissed`). Each Session is claimed by exactly one run. Per-run files (repository map, `msverify` wrapper) live under `<runtime>/state/dreaming/<run>/`. Recent-work notes (`recent_work_notes`) are loaded during foreground retrieval on a Session's first prompt, filtered by the same Jev request (`>= 0.15`, ADR-0204), and delivered at most once per Session via exclusive marker files under `<runtime>/state/recent-work-shown/` pruned after `recent_work_days` (ADR-0164, ADR-0203). In shadow mode reports are the only Vault writes; apply mode also writes Memory (ADR-0148).
 
 ## Invariants and change risks
 

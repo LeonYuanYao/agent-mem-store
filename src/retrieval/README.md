@@ -49,9 +49,15 @@ then the next candidates by reciprocal rank fusion of their semantic and BM25 ra
 (plus a vote for exact metadata and applicability). Pool candidates carry
 `jev_pool_candidate`; weak ones need 0.6 and at most two are kept. Kept items are
 ordered by Jev score into the six-item, token-bounded pack. Without a Jev judgment
-pool candidates are dropped and the ADR-0152 fallback applies. Jev's latency barely
-grows with the candidate count, while a second parallel request would pay a proxied
-TLS handshake. See [ADR-0175](../../docs/adr/0175-let-jev-judge-a-fused-candidate-pool.md).
+pool candidates are dropped and the ADR-0152 fallback applies. On a Session's first
+prompt, up to three eligible `recent_work_notes` piggyback on the same Jev request
+(within the 24-item cap, never written to receipts or epochs); notes scoring at least
+0.15 are returned on the foreground response (`recentWork`), and pure continuation
+openers (`isContinuationOnly`) or unconfigured-Jev setups pass them through directly
+(ADR-0204). Jev's latency barely grows with the candidate count, while a second
+parallel request would pay a proxied TLS handshake. See
+[ADR-0175](../../docs/adr/0175-let-jev-judge-a-fused-candidate-pool.md) and
+[ADR-0204](../../docs/adr/0204-filter-first-prompt-recent-work-with-jev.md).
 
 A prompt of up to 160 characters that follows an Assistant reply adds a third fusion
 list: an excerpt of that reply (at most 320 tokens, chosen as for Jev's context) is

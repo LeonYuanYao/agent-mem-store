@@ -128,33 +128,20 @@ export async function runNextRecentWorkStep(request: {
   }
 }
 
-/** The SessionStart context: the latest notes of other Sessions of the Project, or undefined. */
-export async function recentWorkContext(request: {
-  readonly runtimeRoot: string;
-  readonly projectId: string;
+export interface RecentWorkCandidate {
   readonly sessionId: string;
-  readonly now: string;
-  readonly configuration: DreamingConfiguration;
-}): Promise<{ readonly text: string; readonly count: number } | undefined> {
-  if (!request.configuration.enabled || !request.configuration.recent_work) return undefined;
-  const oldest = new Date(Date.parse(request.now) - request.configuration.recent_work_days * 86_400_000).toISOString();
-  const database = await openRuntimeDatabaseReadOnly(request.runtimeRoot);
-  let notes: { agent: string; at: string; summary: string }[];
-  try {
-    // A Project under `skip_roots` gets no notes, including ones written before it was skipped (ADR-0172).
-    if ((await skippedProjects(database, request.configuration)).has(request.projectId)) return undefined;
-    notes = database.prepare(
-      `SELECT agent, through_event_at, summary FROM recent_work_notes
-       WHERE project_id = ? AND session_id != ? AND summary != '' AND through_event_at >= ?
-       ORDER BY through_event_at DESC LIMIT ?`
-    ).all(request.projectId, request.sessionId, oldest, notesInjected)
-      .map((row) => ({ agent: String(row.agent), at: String(row.through_event_at), summary: String(row.summary) }));
-  } finally {
-    database.close();
-  }
+  readonly agent: string;
+  readonly at: string;
+  readonly summary: string;
+}
+
+export function formatRecentWorkContext(
+  notes: readonly Pick<RecentWorkCandidate, "agent" | "at" | "summary">[],
+  timeZone: string
+): { readonly text: string; readonly count: number } | undefined {
   if (notes.length === 0) return undefined;
   const lines = notes.map((note) => {
-    const at = Temporal.Instant.from(note.at).toZonedDateTimeISO(request.configuration.timezone);
+    const at = Temporal.Instant.from(note.at).toZonedDateTimeISO(timeZone);
     const when = `${at.toPlainDate().toString().slice(5)} ${at.toPlainTime().toString().slice(0, 5)}`;
     return `- ${when} · ${agentLabels[note.agent] ?? "Codex"}：${note.summary.replace(/\s*\n\s*/gu, " ")}`;
   });
@@ -166,20 +153,58 @@ export async function recentWorkContext(request: {
   };
 }
 
-/**
- * Recent work for the first prompt of a Session: at most once per Session (ADR-0203).
- * Hook capture writes asynchronously through the Inbox, so counting `capture_events`
- * alone lets turns 1 and 2 (or more during Worker idle backoff) both see `<= 1` rows.
- * An exclusive per-session marker file guarantees at-most-once delivery across Hook
- * processes and races, backed by both capture and foreground receipt counts.
- */
-export async function firstPromptRecentWork(request: {
+async function queryRecentWorkCandidates(request: {
+  readonly runtimeRoot: string;
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly now: string;
+  readonly configuration: DreamingConfiguration;
+}): Promise<readonly RecentWorkCandidate[]> {
+  if (!request.configuration.enabled || !request.configuration.recent_work) return [];
+  const oldest = new Date(Date.parse(request.now) - request.configuration.recent_work_days * 86_400_000).toISOString();
+  const database = await openRuntimeDatabaseReadOnly(request.runtimeRoot);
+  try {
+    // A Project under `skip_roots` gets no notes, including ones written before it was skipped (ADR-0172).
+    if ((await skippedProjects(database, request.configuration)).has(request.projectId)) return [];
+    return database.prepare(
+      `SELECT session_id, agent, through_event_at, summary FROM recent_work_notes
+       WHERE project_id = ? AND session_id != ? AND summary != '' AND through_event_at >= ?
+       ORDER BY through_event_at DESC LIMIT ?`
+    ).all(request.projectId, request.sessionId, oldest, notesInjected)
+      .map((row) => ({
+        sessionId: String(row.session_id),
+        agent: String(row.agent),
+        at: String(row.through_event_at),
+        summary: String(row.summary)
+      }));
+  } finally {
+    database.close();
+  }
+}
+
+/** The SessionStart context: the latest notes of other Sessions of the Project, or undefined. */
+export async function recentWorkContext(request: {
   readonly runtimeRoot: string;
   readonly projectId: string;
   readonly sessionId: string;
   readonly now: string;
   readonly configuration: DreamingConfiguration;
 }): Promise<{ readonly text: string; readonly count: number } | undefined> {
+  const notes = await queryRecentWorkCandidates(request);
+  return formatRecentWorkContext(notes, request.configuration.timezone);
+}
+
+/**
+ * Loads up to three candidate recent-work notes when a Session is still on its first prompt
+ * and has not yet claimed recent-work delivery (ADR-0203, ADR-0204).
+ */
+export async function loadFirstPromptRecentWorkCandidates(request: {
+  readonly runtimeRoot: string;
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly now: string;
+  readonly configuration: DreamingConfiguration;
+}): Promise<readonly RecentWorkCandidate[] | undefined> {
   if (!request.configuration.enabled || !request.configuration.recent_work) return undefined;
   const marker = recentWorkMarkerPath(request.runtimeRoot, request.sessionId);
   if (await stat(marker).then(() => true, () => false)) return undefined;
@@ -197,16 +222,41 @@ export async function firstPromptRecentWork(request: {
     database.close();
   }
   if (capturedPrompts > 1 || receiptPrompts > 1) return undefined;
-  const context = await recentWorkContext(request);
-  if (context === undefined) return undefined;
+  const notes = await queryRecentWorkCandidates(request);
+  return notes.length === 0 ? undefined : notes;
+}
+
+/** Atomically claims at-most-once recent-work delivery for a Session (ADR-0203). */
+export async function claimRecentWorkDelivery(runtimeRoot: string, sessionId: string): Promise<boolean> {
+  const marker = recentWorkMarkerPath(runtimeRoot, sessionId);
   try {
     await mkdir(dirname(marker), { recursive: true, mode: 0o700 });
     await writeFile(marker, "", { flag: "wx", mode: 0o600 });
+    return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return undefined;
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw error;
   }
-  return context;
+}
+
+/**
+ * Recent work for the first prompt of a Session: at most once per Session (ADR-0203).
+ * Hook capture writes asynchronously through the Inbox, so counting `capture_events`
+ * alone lets turns 1 and 2 (or more during Worker idle backoff) both see `<= 1` rows.
+ * An exclusive per-session marker file guarantees at-most-once delivery across Hook
+ * processes and races, backed by both capture and foreground receipt counts.
+ */
+export async function firstPromptRecentWork(request: {
+  readonly runtimeRoot: string;
+  readonly projectId: string;
+  readonly sessionId: string;
+  readonly now: string;
+  readonly configuration: DreamingConfiguration;
+}): Promise<{ readonly text: string; readonly count: number } | undefined> {
+  const notes = await loadFirstPromptRecentWorkCandidates(request);
+  if (notes === undefined) return undefined;
+  if (!(await claimRecentWorkDelivery(request.runtimeRoot, request.sessionId))) return undefined;
+  return formatRecentWorkContext(notes, request.configuration.timezone);
 }
 
 /** The hook display line for injected recent work. */

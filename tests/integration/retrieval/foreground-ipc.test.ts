@@ -1211,3 +1211,117 @@ test("ephemeral assistant updates reach Jev only in their bound session without 
     finally { database.close(); }
   } finally { await server.close(); }
 });
+
+test("first-prompt recent work piggybacks on the single foreground Jev call and keeps only relevant notes (ADR-0204)", async () => {
+  const location = await fixture();
+  await writeFile(
+    join(location.runtimeRoot, "config.toml"),
+    "schema_version = 1\n[adapters]\nsession_start_injection = false\n[dreaming]\nenabled = true\nrecent_work = true\n[jev]\nenabled = true\nthreshold = 0.45\n"
+  );
+  vi.stubEnv("JEV_MODEL_API_KEY", "synthetic-test-key");
+  const database = await openRuntimeDatabase(location.runtimeRoot);
+  try {
+    database.prepare(
+      `INSERT INTO recent_work_notes(session_id, project_id, agent, summary, through_event_at, tokens, created_at, updated_at)
+       VALUES (?, ?, 'claude', ?, '2026-08-25T11:50:00.000Z', 100, '2026-08-25T11:55:00.000Z', '2026-08-25T11:55:00.000Z')`
+    ).run("prior-relevant", projectId, "Investigating SQLite WAL queue recovery crash.");
+    database.prepare(
+      `INSERT INTO recent_work_notes(session_id, project_id, agent, summary, through_event_at, tokens, created_at, updated_at)
+       VALUES (?, ?, 'codex', ?, '2026-08-25T11:52:00.000Z', 100, '2026-08-25T11:56:00.000Z', '2026-08-25T11:56:00.000Z')`
+    ).run("prior-unrelated", projectId, "Tuning 3D mesh LOD rendering shaders.");
+  } finally {
+    database.close();
+  }
+
+  let failJev = false;
+  const seenPrompts: string[] = [];
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+    const raw = typeof init?.body === "string" ? init.body : "";
+    seenPrompts.push(raw);
+    if (failJev) return Promise.reject(new Error("simulated jev outage"));
+    const parsed = JSON.parse(raw) as { questions: Record<string, { instructions: { memory: string } }> };
+    const answers: Record<string, { type: "noul"; noul: number }> = {};
+    for (const [alias, q] of Object.entries(parsed.questions)) {
+      const mem = q.instructions.memory;
+      if (mem.includes("SQLite WAL queue recovery crash")) answers[alias] = { type: "noul", noul: 0.35 };
+      else if (mem.includes("3D mesh LOD")) answers[alias] = { type: "noul", noul: 0.02 };
+      else answers[alias] = { type: "noul", noul: 0.05 };
+    }
+    return Promise.resolve(Response.json({
+      model: "jev-1.13.0",
+      answers,
+      usage: { input_tokens: 200, output_tokens: 30 }
+    }));
+  });
+
+  const server = await startForegroundRetrievalServer({ ...location, adapter });
+  try {
+    // Session 1 turn 1: 0 memories pass 0.45, but 1 of 2 recent-work notes passes 0.15 in ONE Jev call.
+    const first = await requestForegroundRetrieval({
+      runtimeRoot: location.runtimeRoot,
+      event: "UserPromptSubmit",
+      projectId,
+      sessionId: "rw-filtered-session",
+      prompt: "Continue debugging the SQLite WAL recovery issue",
+      requestedAt: "2026-08-25T12:00:02.000Z"
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(first).toMatchObject({
+      state: "empty",
+      recentWork: { count: 1 }
+    });
+    if (first.state === "empty" && first.recentWork !== undefined) {
+      expect(first.recentWork.text).toContain("SQLite WAL queue recovery crash");
+      expect(first.recentWork.text).not.toContain("3D mesh LOD");
+    }
+
+    // Session 1 turn 2: marker already claimed, so Jev no longer sees recent-work notes and nothing is attached.
+    const second = await requestForegroundRetrieval({
+      runtimeRoot: location.runtimeRoot,
+      event: "UserPromptSubmit",
+      projectId,
+      sessionId: "rw-filtered-session",
+      prompt: "Check SQLite WAL queue logs",
+      requestedAt: "2026-08-25T12:01:02.000Z"
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(seenPrompts[1]).not.toContain("Recent work note");
+    expect(second.state === "empty" ? second.recentWork : undefined).toBeUndefined();
+
+    // Pure continuation opener ("继续") bypasses Jev and still delivers recent-work notes.
+    const resume = await requestForegroundRetrieval({
+      runtimeRoot: location.runtimeRoot,
+      event: "UserPromptSubmit",
+      projectId,
+      sessionId: "rw-resume-session",
+      prompt: "继续",
+      requestedAt: "2026-08-25T12:02:02.000Z"
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(resume).toMatchObject({ state: "empty", recentWork: { count: 2 } });
+
+    // When Jev is enabled but fails/falls back, noisy unfiltered recent work is withheld.
+    failJev = true;
+    const outage = await requestForegroundRetrieval({
+      runtimeRoot: location.runtimeRoot,
+      event: "UserPromptSubmit",
+      projectId,
+      sessionId: "rw-outage-session",
+      prompt: "Something totally unrelated about networking",
+      requestedAt: "2026-08-25T12:03:02.000Z"
+    });
+    expect(outage.state === "empty" || outage.state === "completed" ? outage.recentWork : undefined).toBeUndefined();
+
+    // Synthetic recent-work IDs must never appear in retrieval_receipt_items.
+    const db = await openRuntimeDatabase(location.runtimeRoot);
+    try {
+      expect(db.prepare(
+        "SELECT COUNT(*) AS count FROM retrieval_receipt_items WHERE memory_id LIKE '__recent_work__:%'"
+      ).get()).toMatchObject({ count: 0 });
+    } finally {
+      db.close();
+    }
+  } finally {
+    await server.close();
+  }
+});

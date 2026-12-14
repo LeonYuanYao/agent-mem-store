@@ -30,6 +30,11 @@ export const foregroundRequestSchema = z.discriminatedUnion("event", [
   })
 ]);
 
+const recentWorkResponseSchema = z.object({
+  text: z.string().min(1),
+  count: z.number().int().positive()
+});
+
 export const foregroundResponseSchema = z.discriminatedUnion("state", [
   z.object({
     schemaVersion: z.literal(foregroundProtocolVersion),
@@ -38,14 +43,16 @@ export const foregroundResponseSchema = z.discriminatedUnion("state", [
     event: z.enum(["SessionStart", "UserPromptSubmit"]),
     text: z.string().min(1),
     receiptId: z.string().min(1),
-    renderedTokenCount: z.number().int().nonnegative()
+    renderedTokenCount: z.number().int().nonnegative(),
+    recentWork: recentWorkResponseSchema.optional()
   }),
   z.object({
     schemaVersion: z.literal(foregroundProtocolVersion),
     requestId: z.string().min(1),
     state: z.literal("empty"),
     event: z.enum(["SessionStart", "UserPromptSubmit"]),
-    reason: z.string().min(1)
+    reason: z.string().min(1),
+    recentWork: recentWorkResponseSchema.optional()
   }),
   z.object({
     schemaVersion: z.literal(foregroundProtocolVersion),

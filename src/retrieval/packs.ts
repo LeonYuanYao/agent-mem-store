@@ -10,7 +10,11 @@ import { readInjectionAuthorityGate, readSessionStartSettings, type InjectionAut
 import { dreamingPolicyVersion } from "../memories/origins.js";
 import type { EmbeddingAdapter } from "./index.js";
 import { isAgentNotification } from "../contracts/prompt-text.js";
-import { jevTelemetrySchema, type JevTelemetry, type AutomaticRelevanceFilter } from "./jev.js";
+import {
+  formatRecentWorkContext,
+  type RecentWorkCandidate
+} from "../dreaming/recent-work.js";
+import { jevTelemetrySchema, maximumJevItems, type JevTelemetry, type AutomaticRelevanceFilter } from "./jev.js";
 import {
   ForegroundExecutionAborted,
   type ForegroundExecutionControl
@@ -41,6 +45,9 @@ const JEV_WEAK_MINIMUM_SCORE = 0.6;
 const JEV_WEAK_ITEM_LIMIT = 2;
 // Candidates Jev judges in one request: the local selection, then the next by rank fusion (ADR-0175).
 const JEV_CANDIDATE_LIMIT = 18;
+// First-prompt recent-work notes piggyback on the same Jev request (ADR-0204); calibrated on 265 real pairs.
+const RECENT_WORK_JEV_PREFIX = "__recent_work__:";
+const RECENT_WORK_JEV_MINIMUM_SCORE = 0.15;
 const SESSION_BUCKET_PAGE_SIZE = 16;
 const SESSION_SNAPSHOT_CHECKPOINT_INTERVAL = 16;
 const RECEIPT_OMISSION_DETAIL_LIMIT = 128;
@@ -214,6 +221,7 @@ export interface ShadowPack {
   readonly epochId: string;
   readonly emptyReason?: string;
   readonly semanticStage: "complete" | "lexical_only" | "not_applicable";
+  readonly recentWork?: { readonly text: string; readonly count: number };
 }
 
 function eligibleForAutomaticRecall(memory: IndexedMemory, gate: InjectionAuthorityGate): boolean {
@@ -1565,6 +1573,9 @@ export interface UserPromptShadowPackRequest {
   readonly relevanceFilter?: AutomaticRelevanceFilter;
   /** Overrides how many candidates Jev judges; for evaluation. */
   readonly jevCandidateLimit?: number;
+  /** First-prompt recent-work candidates to filter alongside Memories in one Jev call (ADR-0204). */
+  readonly recentWorkCandidates?: readonly RecentWorkCandidate[];
+  readonly recentWorkTimeZone?: string;
   readonly foregroundDeadlineAt?: number;
   readonly signals: {
     readonly files: readonly string[];
@@ -2027,7 +2038,13 @@ async function prepareUserPromptShadowPackCore(
   }
   let jev: JevTelemetry | undefined;
   const jevScores = new Map<string, number>();
-  if (request.relevanceFilter !== undefined && selected.length > 0) {
+  const rawRecentWork = request.recentWorkCandidates ?? [];
+  const skipPrompt = skipsPromptRetrieval(normalizedPrompt);
+  const recentWorkForJev = request.relevanceFilter !== undefined && !skipPrompt && rawRecentWork.length > 0
+    ? rawRecentWork.slice(0, Math.max(0, maximumJevItems - selected.length))
+    : [];
+  let recentWork: { readonly text: string; readonly count: number } | undefined;
+  if (request.relevanceFilter !== undefined && (selected.length > 0 || recentWorkForJev.length > 0)) {
     const detailById = new Map(scored.map((entry) => [entry.memory.memoryId, entry.memory]));
     const judgment = await request.relevanceFilter.filter({
       prompt: normalizedPrompt,
@@ -2035,22 +2052,36 @@ async function prepareUserPromptShadowPackCore(
       // budgets role-labeled context, including short continuation requests.
       recentPrompts: [...recentPromptContext].reverse(),
       ...(request.conversation === undefined ? {} : { conversation: request.conversation }),
-      items: selected.map(item => ({
-        memoryId: item.memoryId,
-        text: item.text.replace(/^\[M:[^\]]+\]\s*/u, ""),
-        // Jev judges the fuller text when it fits beside the conversation (ADR-0167).
-        ...((): { detailText?: string } => {
-          const memory = detailById.get(item.memoryId);
-          return memory !== undefined && memory.standardValidated && memory.standardTokenCount <= JEV_DETAIL_MAXIMUM_TOKENS &&
-            hasDetail(memory) ? { detailText: memory.standardText } : {};
-        })()
-      })),
+      items: [
+        ...selected.map(item => ({
+          memoryId: item.memoryId,
+          text: item.text.replace(/^\[M:[^\]]+\]\s*/u, ""),
+          // Jev judges the fuller text when it fits beside the conversation (ADR-0167).
+          ...((): { detailText?: string } => {
+            const memory = detailById.get(item.memoryId);
+            return memory !== undefined && memory.standardValidated && memory.standardTokenCount <= JEV_DETAIL_MAXIMUM_TOKENS &&
+              hasDetail(memory) ? { detailText: memory.standardText } : {};
+          })()
+        })),
+        ...recentWorkForJev.map(note => ({
+          memoryId: `${RECENT_WORK_JEV_PREFIX}${note.sessionId}`,
+          text: `Recent work note (${note.agent}): ${note.summary}`
+        }))
+      ],
       deadlineAt: request.foregroundDeadlineAt ?? Date.now() + 800,
       ...(request.foregroundControl === undefined ? {} : { signal: request.foregroundControl.signal })
     });
     jev = judgment.telemetry;
     if (judgment.scores !== undefined && jev.state === "filtered") {
       for (const item of judgment.scores) jevScores.set(item.memoryId, item.score);
+      if (recentWorkForJev.length > 0) {
+        const keptNotes = recentWorkForJev
+          .map((note, order) => ({ note, order, score: jevScores.get(`${RECENT_WORK_JEV_PREFIX}${note.sessionId}`) ?? 0 }))
+          .filter((entry) => entry.score >= RECENT_WORK_JEV_MINIMUM_SCORE)
+          .sort((left, right) => right.score - left.score || left.order - right.order)
+          .map((entry) => entry.note);
+        recentWork = formatRecentWorkContext(keptNotes, request.recentWorkTimeZone ?? "UTC");
+      }
       const threshold = judgment.telemetry.threshold;
       // A weak candidate has a low prior: it needs a higher score, and few are kept (ADR-0168).
       const weakKept = new Set(selected.filter(item => poolForJev.has(item.memoryId) && item.relevanceBand === "weak" &&
@@ -2081,7 +2112,13 @@ async function prepareUserPromptShadowPackCore(
         retained.push(item);
       }
       selected.splice(0, selected.length, ...retained);
+    } else if (recentWorkForJev.length > 0 && jev.state === "fallback" && jev.reason === "configuration_unavailable") {
+      recentWork = formatRecentWorkContext(recentWorkForJev, request.recentWorkTimeZone ?? "UTC");
     }
+  } else if (rawRecentWork.length > 0 &&
+    (isContinuationOnly(normalizedPrompt) || (request.relevanceFilter === undefined && !skipPrompt))) {
+    // Pure continuation openers (e.g. "继续") or installations without Jev keep recent-work notes.
+    recentWork = formatRecentWorkContext(rawRecentWork, request.recentWorkTimeZone ?? "UTC");
   }
   // Pool candidates enter the pack only through a Jev judgment.
   if (poolForJev.size > 0 && jev?.state !== "filtered") {
@@ -2191,7 +2228,8 @@ async function prepareUserPromptShadowPackCore(
     receiptCommitMs: receipt.receiptCommitMs,
     epochId: epoch.epochId,
     ...(emptyReason === undefined ? {} : { emptyReason }),
-    semanticStage: semantic.stage
+    semanticStage: semantic.stage,
+    ...(recentWork === undefined ? {} : { recentWork })
   };
 }
 

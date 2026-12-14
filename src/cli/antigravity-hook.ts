@@ -61,7 +61,7 @@ async function handleEvent(root: string, eventName: string, raw: unknown): Promi
     { readAntigravityHookDisplay, readExcludedRoots, readSessionStartInjection, readSubagentsEnabled, renderHookDisplay },
     { classifyLocalSensitivity },
     { readDreamingConfiguration },
-    { firstPromptRecentWork, recentWorkDisplay },
+    { recentWorkDisplay },
     { boundConversationMessage },
     { requestForegroundRetrieval, sendForegroundContextUpdate }
   ] = await Promise.all([
@@ -139,10 +139,9 @@ async function handleEvent(root: string, eventName: string, raw: unknown): Promi
     requestedAt: new Date().toISOString(),
     timeoutMilliseconds: Math.max(1, Math.min(1_500, Math.floor(deadlineAt - performance.now() - 75)))
   });
-  // The first prompt of a Session also gets where the Project's recent Sessions left off (ADR-0164).
-  const recent = kind === "UserPromptSubmit"
-    ? await firstPromptRecentWork({ runtimeRoot: root, projectId: result.projectId, sessionId, now: new Date().toISOString(), configuration: dreaming })
-      .catch(() => undefined)
+  // Relevant first-prompt recent work is filtered on the same foreground Jev call (ADR-0204).
+  const recent = foreground.state === "completed" || foreground.state === "empty"
+    ? foreground.recentWork
     : undefined;
   const retrieved = foreground.state === "completed" ? foreground.text.trim() : "";
   if (retrieved === "" && recent === undefined) return notice();

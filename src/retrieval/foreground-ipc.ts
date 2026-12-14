@@ -32,6 +32,12 @@ import { JevAutomaticRelevanceFilter, type AutomaticRelevanceFilter } from "./je
 import { JevConnectionWarmer } from "./jev-warm.js";
 import { ConversationCache, type ConversationView } from "./conversation-cache.js";
 import { isAgentNotification, userPromptText, withoutPrivateText } from "../contracts/prompt-text.js";
+import { readDreamingConfiguration } from "../dreaming/config.js";
+import {
+  claimRecentWorkDelivery,
+  loadFirstPromptRecentWorkCandidates,
+  type RecentWorkCandidate
+} from "../dreaming/recent-work.js";
 
 const maximumRecentPromptSessions = 128;
 const maximumStoredPromptCharacters = 16 * 1024;
@@ -84,6 +90,21 @@ async function prepareResponse(request: ForegroundRequest, options: {
   }
   try {
     await options.control.checkpoint("after_reservation");
+    let recentWorkCandidates: readonly RecentWorkCandidate[] | undefined;
+    let recentWorkTimeZone: string | undefined;
+    if (request.event === "UserPromptSubmit") {
+      const dreaming = await readDreamingConfiguration(options.runtimeRoot).catch(() => undefined);
+      if (dreaming !== undefined) {
+        recentWorkTimeZone = dreaming.timezone;
+        recentWorkCandidates = await loadFirstPromptRecentWorkCandidates({
+          runtimeRoot: options.runtimeRoot,
+          projectId: request.projectId,
+          sessionId: request.sessionId,
+          now: request.requestedAt,
+          configuration: dreaming
+        }).catch(() => undefined);
+      }
+    }
     const pack = request.event === "SessionStart"
       ? await prepareSessionStartShadowPack({
           runtimeRoot: options.runtimeRoot,
@@ -104,6 +125,8 @@ async function prepareResponse(request: ForegroundRequest, options: {
           recentPrompts: options.recentPrompts,
           conversation: options.conversation,
           relevanceFilter: options.relevanceFilter,
+          ...(recentWorkCandidates === undefined ? {} : { recentWorkCandidates }),
+          ...(recentWorkTimeZone === undefined ? {} : { recentWorkTimeZone }),
           foregroundDeadlineAt: Date.parse(request.deadlineAt),
           signals: request.signals,
           adapter: options.adapter,
@@ -116,13 +139,20 @@ async function prepareResponse(request: ForegroundRequest, options: {
     if (pack.receiptId.startsWith("msreceipt_unrecorded_")) {
       throw new Error("Foreground retrieval receipt was not recorded.");
     }
+    // Claim the per-session recent-work marker once turn-1 evaluation completes (ADR-0203, ADR-0204).
+    let deliveredRecentWork = pack.recentWork;
+    if (recentWorkCandidates !== undefined && recentWorkCandidates.length > 0) {
+      const claimed = await claimRecentWorkDelivery(options.runtimeRoot, request.sessionId).catch(() => false);
+      if (!claimed) deliveredRecentWork = undefined;
+    }
     if (pack.text.length === 0) {
       return {
         schemaVersion: foregroundProtocolVersion,
         requestId: request.requestId,
         state: "empty",
         event: request.event,
-        reason: pack.emptyReason ?? "no_eligible_memory"
+        reason: pack.emptyReason ?? "no_eligible_memory",
+        ...(deliveredRecentWork === undefined ? {} : { recentWork: deliveredRecentWork })
       };
     }
     return {
@@ -132,7 +162,8 @@ async function prepareResponse(request: ForegroundRequest, options: {
       event: request.event,
       text: pack.text,
       receiptId: pack.receiptId,
-      renderedTokenCount: pack.renderedTokenCount
+      renderedTokenCount: pack.renderedTokenCount,
+      ...(deliveredRecentWork === undefined ? {} : { recentWork: deliveredRecentWork })
     };
   } catch (error) {
     if (request.eventId !== undefined) {
