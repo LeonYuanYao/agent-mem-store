@@ -171,7 +171,7 @@ PreInvocation，MemStore 只在每轮用户提问的第一次调用时采集和�
 - **SessionStart**（默认关闭）：项目和全局的背景知识，最多 12 条（可用 `session_start_item_limit` 调低）、1,200 token，不按提问排序。
 - **整段对话**：累计注入 8,192 token 之后，只有匹配很强的条目还能进，每次最多 2 条；累计到 12,288 token 后不再注入。
 - **最近工作**（只要开启 dreaming 就有，shadow 模式也一样）：会话空闲 20 分钟后，生成一条简短笔记，
-  记下工作进行到哪里。同一项目下一个会话的第一次提问会收到最新的 3 条，不占上面的预算。
+  记下工作进行到哪里。每个新会话至多在第一条提问送出一次，不占上面的预算（ADR-0203）；开启 Jev 时最多 3 条笔记搭车同一次前台 Jev 请求，只附相关的，纯续接短语或未开启 Jev 时直接附最新 3 条（ADR-0204）。
 
 ### 记住与检索
 
@@ -485,8 +485,8 @@ MemStore 也不读 `.zshrc`），也可以单独一行写进 `<runtime>/secrets/
 
 工作方式：
 
-- 每次提问发一个请求，最多 18 个候选：本地选中的条目，加上 E5 和 BM25 融合排序后的次优条目。每个候选附最多 300 token 的正文。
-- 请求还带上对话里最近的用户和助手消息，不带身份相关的请求头。这些文字或任何候选里只要有疑似敏感的内容（比如凭据），
+- 每次提问发一个请求，最多 18 个记忆候选：本地选中的条目，加上 E5 和 BM25 融合排序后的次优条目（摘要与正文都已在长提示词里写明的自动候选会先记为 `already_in_prompt` 跳过，显式 `M:<id>` 引用豁免，ADR-0206）。每个候选附最多 300 token 的正文。新会话第一条提问还会把最多 3 条最近工作笔记搭车放进同一次请求（总数 ≤24），分数 ≥0.15 才附上（ADR-0204）。
+- 请求还带上对话里最近的用户和助手消息、当前宿主助手身份（`current_agent`，用于拒绝仅限另一助手自身风格/行为的跨宿主规则，同时保留委派或调用规则，ADR-0205），不带身份相关的请求头。这些文字或任何候选里只要有疑似敏感的内容（比如凭据），
   这次请求就不发出。这不等于完全匿名；只有允许发给 TypeSafe 的内容才应开启 Jev。
 - 分数达到 `threshold` 的条目保留下来，按 Jev 分数排序。本地排序较弱的候选要达到 0.6，且最多留 2 条。
 - 模型固定为 `jev-1.13.0`。开启了 Jev 却没拿到判断时（没有凭据、出错、配额用尽、超时、内容敏感），只注入本地把握很大的条目，
@@ -549,6 +549,7 @@ memstore project migrate-session --session-id THREAD_ID \
 | `memstore runtime backup --output PATH` | 备份 Runtime 数据库 |
 | `memstore portability readiness` | 迁移 Vault 前确认采集和 Worker 已暂停、没有未完成的任务 |
 | `memstore integration upgrade [--preview]` | 按安装时记录的路径，只更新 `memstore` 命令和通知程序 |
+| `pnpm exec tsx scripts/prune-codex-eval-sessions.ts [--retain-days 14] [--apply]` | 对照 kaboo `ingest-file-snapshot.json` 的精确终态大小与时间，预览或清理专用 `codex_home`（如 `~/.codex-eval`）里的旧会话 `.jsonl`（拒绝 `~/.codex`，ADR-0207） |
 
 ## 开发
 

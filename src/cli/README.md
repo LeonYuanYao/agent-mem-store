@@ -12,10 +12,12 @@ Parses user commands, resolves configuration and dispatches operations; provides
 - [command.ts](command.ts)
 - [hook.ts](hook.ts)
 - [codex-hook.ts](codex-hook.ts)
+- [claude-hook.ts](claude-hook.ts)
+- [antigravity-hook.ts](antigravity-hook.ts)
 
 ## Flow and collaborators
 
-command.ts composes normal CLI operations and worker adapters. codex-hook.ts reads host JSON, captures the event and requests eligible foreground injection.
+command.ts composes normal CLI operations and worker adapters. `codex-hook.ts`, `claude-hook.ts`, and `antigravity-hook.ts` read host JSON, capture events, forward their host `agent` (`"codex"`, `"claude"`, `"antigravity"`) on foreground retrieval requests (ADR-0205), and render any Jev-filtered first-prompt `recentWork` returned by the foreground response rather than reading SQLite directly in the hook (ADR-0204).
 
 `setup` passes `--mode` only when given, and `integration` passes only the request flags given; the integration module fills the rest from the existing installation ([integration/README.md](../integration/README.md)).
 

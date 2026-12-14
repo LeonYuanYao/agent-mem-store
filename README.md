@@ -208,8 +208,11 @@ These budgets are upper limits:
   still qualify, at most two per prompt; nothing more is injected after 12,288.
 - **Recent work** (whenever dreaming is enabled, in shadow mode too): when a
   Session has been idle for 20 minutes, a short note records where its work
-  stands. The first prompt of the next Session in that Project receives the
-  latest three notes, on top of the budgets above.
+  stands. Delivered at most once per Session on its first prompt, on top of the
+  budgets above (ADR-0203); when Jev is enabled, up to three latest notes
+  piggyback on the same Jev request and only relevant ones are attached, while
+  pure continuation openers or Jev-off setups receive up to three directly
+  (ADR-0204).
 
 ### Remember and recall
 
@@ -615,13 +618,20 @@ TOML files and Git. A key alone does not enable cloud calls.
 
 How it behaves:
 
-- Each prompt sends one request with up to 18 candidates: the local selection plus
-  the next best by rank fusion of E5 and BM25. Each candidate includes up to 300
-  tokens of its text.
+- Each prompt sends one request with up to 18 Memory candidates: the local
+  selection plus the next best by rank fusion of E5 and BM25 (skipping
+  automatic candidates whose compact and full text are already stated in a long
+  prompt as `already_in_prompt`, while preserving explicit `M:<id>` references,
+  ADR-0206). Each candidate includes up to 300 tokens of its text. On a
+  Session's first prompt, up to three eligible recent-work notes piggyback on
+  the same request (within the 24-item cap) and are kept at `>= 0.15` (ADR-0204).
 - The request also carries recent user and assistant messages from the
-  conversation, and no identity headers. If any of that text or any candidate looks
-  sensitive (a credential, for example), the request is not sent. This is not full
-  anonymization; enable Jev only for content you may send to TypeSafe.
+  conversation, the active host assistant (`current_agent`, so Jev rejects
+  style/behavior rules restricted to a different coding assistant while keeping
+  delegation or invocation rules, ADR-0205), and no identity headers. If any of
+  that text or any candidate looks sensitive (a credential, for example), the
+  request is not sent. This is not full anonymization; enable Jev only for
+  content you may send to TypeSafe.
 - Kept items are those scoring at least `threshold`, ordered by Jev's score.
   Candidates that ranked weakly locally need at least 0.6, and at most two are kept.
 - The pinned model is `jev-1.13.0`. When Jev is enabled but gives no judgment
@@ -702,6 +712,7 @@ Session bindings are JSON files under `<runtime>/state/session-projects/`.
 | `memstore runtime backup --output PATH` | Back up the Runtime database |
 | `memstore portability readiness` | Check that capture and the Worker are paused with no unfinished work, before moving the Vault |
 | `memstore integration upgrade [--preview]` | Refresh only the `memstore` command and the notifier, from the paths recorded at installation |
+| `pnpm exec tsx scripts/prune-codex-eval-sessions.ts [--retain-days 14] [--apply]` | Preview or delete old `.jsonl` files from a dedicated `codex_home` only after verifying exact final size and mtime in kaboo's `ingest-file-snapshot.json` (refuses `~/.codex`, ADR-0207) |
 
 ## Development
 
