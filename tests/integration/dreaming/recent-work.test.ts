@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
@@ -8,6 +8,7 @@ import { dreamingConfigurationSchema } from "../../../src/dreaming/config.js";
 import { DreamModelError, type DreamModel } from "../../../src/dreaming/model.js";
 import { firstPromptRecentWork, runNextRecentWorkStep } from "../../../src/dreaming/recent-work.js";
 import { resolveProject } from "../../../src/projects/index.js";
+import { openRuntimeDatabase } from "../../../src/runtime/database.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -136,6 +137,103 @@ test("Projects under skip_roots get no recent-work notes", async () => {
     eventKind: "UserPromptSubmit", occurredAt: now, projectId: project.projectId, sessionId: "run-c", payload: { prompt: "新用例" } } });
   await expect(firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "run-c", now, configuration }))
     .resolves.toMatchObject({ count: 1 });
-  await expect(firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "run-c", now, configuration: skipping }))
+  await expect(firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "run-d", now, configuration: skipping }))
     .resolves.toBeUndefined();
+});
+
+// ADR-0203: Inbox-delayed capture must never cause duplicate recent-work injections across turns or concurrent hooks.
+test("firstPromptRecentWork delivers at most once per Session even with Inbox delay and races (ADR-0203)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "memstore-recent-work-once-"));
+  directories.push(root);
+  const runtimeRoot = join(root, "runtime");
+  const folder = join(root, "project");
+  await mkdir(folder, { recursive: true });
+  const project = await resolveProject({ sessionId: "seed-a", path: folder, runtimeRoot });
+  if (project.status !== "resolved") throw new Error("Project did not resolve.");
+  const now = new Date().toISOString();
+  await captureEvent({
+    runtimeRoot,
+    event: {
+      schemaVersion: 1,
+      eventId: "msevent_once_seed",
+      deduplicationKey: "once:seed",
+      agent: "claude",
+      eventKind: "UserPromptSubmit",
+      occurredAt: now,
+      projectId: project.projectId,
+      sessionId: "seed-a",
+      payload: { prompt: "准备发布版本" }
+    }
+  });
+  const model = {
+    summarizeWork: () => Promise.resolve({ carryOver: true, summary: "准备发布版本，还差冒烟测试。", usage: { tokens: 5, seconds: 1 } })
+  } as unknown as DreamModel;
+  const configuration = dreamingConfigurationSchema.parse({ enabled: true, recent_work_days: 7 });
+  const later = new Date(Date.now() + 30 * 60_000).toISOString();
+  await expect(runNextRecentWorkStep({ runtimeRoot, now: later, configuration, model })).resolves.toMatchObject({ state: "noted" });
+
+  // Turn 1: Inbox has not imported capture_events yet (0 rows in SQLite) -> delivers once.
+  const turn1 = await firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "delayed-session", now: later, configuration });
+  expect(turn1?.count).toBe(1);
+
+  // Turn 2: Turn 1 has now arrived in SQLite (1 row), Turn 2 is still in Inbox -> must NOT repeat.
+  await captureEvent({
+    runtimeRoot,
+    event: {
+      schemaVersion: 1,
+      eventId: "msevent_once_turn1",
+      deduplicationKey: "once:turn1",
+      agent: "claude",
+      eventKind: "UserPromptSubmit",
+      occurredAt: later,
+      projectId: project.projectId,
+      sessionId: "delayed-session",
+      payload: { prompt: "第一轮" }
+    }
+  });
+  await expect(firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "delayed-session", now: later, configuration }))
+    .resolves.toBeUndefined();
+
+  // Concurrent race on a fresh Session: atomic exclusive marker ensures exactly one delivery.
+  const raced = await Promise.all([
+    firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "raced-session", now: later, configuration }),
+    firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "raced-session", now: later, configuration }),
+    firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "raced-session", now: later, configuration })
+  ]);
+  expect(raced.filter((item) => item !== undefined)).toHaveLength(1);
+
+  // Fallback check via retrieval_receipts: a session with 2 foreground receipts does not inject even without marker/capture rows.
+  const db = await openRuntimeDatabase(runtimeRoot);
+  try {
+    db.prepare(
+      `INSERT INTO retrieval_index_revisions(
+         index_revision_id, state, built_at, selected_at, directory_path, manifest_sha256,
+         adapter_version, model_identity, artifact_sha256, dimensions, normalization, document_count
+       ) VALUES ('msindex_rw_test', 'complete', ?, ?, '/tmp/idx', ?, 'v1', 'm', ?, 2, 'l2', 0)`
+    ).run(later, later, "a".repeat(64), "b".repeat(64));
+    for (const suffix of ["1", "2"]) {
+      db.prepare(
+        `INSERT INTO retrieval_receipts(
+           receipt_id, caller_kind, caller_identity, query_identity, normalized_query,
+           scope_binding, project_id, index_revision_id, rendered_token_count,
+           automatic_epoch_total, budget_tier, semantic_stage, rows_examined,
+           bucket_page_count, terminal_stop_reason, omitted_item_count,
+           omission_details_truncated, latency_ms, created_at
+         ) VALUES (?, 'user_prompt', 'session:receipt-only', ?, 'hi', 'project', ?, 'msindex_rw_test', 0, 0, 'normal', 'complete', 0, 0, 'ok', 0, 0, 1, ?)`
+      ).run(`msreceipt_rw_${suffix}`, `q_${suffix}`, project.projectId, later);
+    }
+  } finally {
+    db.close();
+  }
+  await expect(firstPromptRecentWork({ runtimeRoot, projectId: project.projectId, sessionId: "receipt-only", now: later, configuration }))
+    .resolves.toBeUndefined();
+
+  // Expired marker files are pruned during runNextRecentWorkStep.
+  const markerDir = join(runtimeRoot, "state", "recent-work-shown");
+  const filesBefore = await readdir(markerDir);
+  expect(filesBefore).toHaveLength(2);
+  const expiredDate = new Date(Date.now() - 10 * 86_400_000);
+  await Promise.all(filesBefore.map((file) => utimes(join(markerDir, file), expiredDate, expiredDate)));
+  await runNextRecentWorkStep({ runtimeRoot, now: later, configuration, model });
+  expect(await readdir(markerDir)).toHaveLength(0);
 });

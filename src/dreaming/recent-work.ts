@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdir, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Temporal } from "@js-temporal/polyfill";
 
 import { classifyLocalSensitivity } from "../contracts/sensitivity.js";
@@ -22,6 +25,27 @@ const notesInjected = 3;
 const refreshMinutes = 60;
 const agentLabels: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 
+function recentWorkMarkerDirectory(runtimeRoot: string): string {
+  return join(runtimeRoot, "state", "recent-work-shown");
+}
+
+function recentWorkMarkerPath(runtimeRoot: string, sessionId: string): string {
+  return join(recentWorkMarkerDirectory(runtimeRoot), createHash("sha256").update(sessionId).digest("hex"));
+}
+
+async function pruneRecentWorkMarkers(runtimeRoot: string, cutoffMs: number): Promise<void> {
+  const directory = recentWorkMarkerDirectory(runtimeRoot);
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+  await Promise.all(entries.map(async (entry) => {
+    if (!entry.isFile()) return;
+    const path = join(directory, entry.name);
+    const info = await stat(path).catch(() => undefined);
+    if (info !== undefined && info.mtimeMs < cutoffMs) {
+      await unlink(path).catch(() => undefined);
+    }
+  }));
+}
+
 export type RecentWorkStepResult =
   | { readonly state: "idle" }
   | { readonly state: "noted" | "nothing_to_carry" | "failed"; readonly sessionId: string };
@@ -41,6 +65,7 @@ export async function runNextRecentWorkStep(request: {
   const database = await openRuntimeDatabase(request.runtimeRoot);
   try {
     database.prepare("DELETE FROM recent_work_notes WHERE through_event_at < ?").run(oldest);
+    await pruneRecentWorkMarkers(request.runtimeRoot, now - request.configuration.recent_work_days * 86_400_000);
     // Sessions of Projects under `skip_roots` get no note (ADR-0172).
     const skipped = JSON.stringify([...await skippedProjects(database, request.configuration)]);
     // The most recently active idle Session whose work has moved on since its note.
@@ -141,7 +166,13 @@ export async function recentWorkContext(request: {
   };
 }
 
-/** Recent work for the first prompt of a Session: once per Session, before its own history exists. */
+/**
+ * Recent work for the first prompt of a Session: at most once per Session (ADR-0203).
+ * Hook capture writes asynchronously through the Inbox, so counting `capture_events`
+ * alone lets turns 1 and 2 (or more during Worker idle backoff) both see `<= 1` rows.
+ * An exclusive per-session marker file guarantees at-most-once delivery across Hook
+ * processes and races, backed by both capture and foreground receipt counts.
+ */
 export async function firstPromptRecentWork(request: {
   readonly runtimeRoot: string;
   readonly projectId: string;
@@ -150,16 +181,32 @@ export async function firstPromptRecentWork(request: {
   readonly configuration: DreamingConfiguration;
 }): Promise<{ readonly text: string; readonly count: number } | undefined> {
   if (!request.configuration.enabled || !request.configuration.recent_work) return undefined;
+  const marker = recentWorkMarkerPath(request.runtimeRoot, request.sessionId);
+  if (await stat(marker).then(() => true, () => false)) return undefined;
   const database = await openRuntimeDatabaseReadOnly(request.runtimeRoot);
-  let prompts: number;
+  let capturedPrompts: number;
+  let receiptPrompts: number;
   try {
-    // The current prompt is usually captured already; an Inbox-delayed one is not.
-    prompts = Number(database.prepare("SELECT count(*) AS n FROM capture_events WHERE session_id = ? AND event_kind = 'UserPromptSubmit'")
-      .get(request.sessionId)?.n ?? 0);
+    capturedPrompts = Number(database.prepare(
+      "SELECT count(*) AS n FROM capture_events WHERE session_id = ? AND event_kind = 'UserPromptSubmit'"
+    ).get(request.sessionId)?.n ?? 0);
+    receiptPrompts = Number(database.prepare(
+      "SELECT count(*) AS n FROM retrieval_receipts WHERE caller_identity = ? AND caller_kind = 'user_prompt'"
+    ).get(`session:${request.sessionId}`)?.n ?? 0);
   } finally {
     database.close();
   }
-  return prompts <= 1 ? recentWorkContext(request) : undefined;
+  if (capturedPrompts > 1 || receiptPrompts > 1) return undefined;
+  const context = await recentWorkContext(request);
+  if (context === undefined) return undefined;
+  try {
+    await mkdir(dirname(marker), { recursive: true, mode: 0o700 });
+    await writeFile(marker, "", { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return undefined;
+    throw error;
+  }
+  return context;
 }
 
 /** The hook display line for injected recent work. */
