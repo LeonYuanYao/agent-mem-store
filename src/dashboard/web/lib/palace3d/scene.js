@@ -27,6 +27,10 @@ export const EDGE_COLORS = {
   theme: "--ochre"
 };
 
+const BASE_FOV = 38;
+const REF_ASPECT = 1.25;
+const MAX_FOV = 72;
+
 export function tileHeight(injections) {
   return 0.12 + 0.42 * Math.log2(1 + Math.max(0, injections ?? 0));
 }
@@ -64,7 +68,7 @@ export function createPalaceScene(container, rooms, handlers = {}, options = {})
   container.append(canvas, labelLayer);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 2000);
+  const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.1, 2000);
   const extent = layout.extent;
   const { minX, maxX, minZ, maxZ } = layout.bounds;
   const span = Math.max(maxX - minX, maxZ - minZ);
@@ -319,6 +323,7 @@ export function createPalaceScene(container, rooms, handlers = {}, options = {})
     const element = document.createElement("button");
     element.type = "button";
     element.className = hall.kind === "global" ? "p3d-label p3d-label--global" : "p3d-label";
+    element.style.display = "none";
     element.textContent = hall.name;
     element.title = `${hall.name}：${hall.total} 条记忆，点一下飞过去`;
     element.addEventListener("click", () => {
@@ -376,17 +381,33 @@ export function createPalaceScene(container, rooms, handlers = {}, options = {})
     if (moving || animating) invalidate();
   }
 
-  const resizeObserver = new ResizeObserver(([entry]) => {
-    const width = Math.round(entry.contentRect.width);
-    const height = Math.round(entry.contentRect.height);
+  const baseHalfTan = Math.tan(THREE.MathUtils.degToRad(BASE_FOV / 2));
+  function renderNow() {
+    if (!size.width || !size.height) return;
+    controls.update();
+    renderer.render(scene, camera);
+    placeLabels(size.width, size.height);
+  }
+  function syncSize(width, height) {
     if (!width || !height) return;
     size = { width, height };
     renderer.setSize(width, height);
-    camera.aspect = width / height;
+    const aspect = width / height;
+    camera.aspect = aspect;
+    // PerspectiveCamera takes vertical FOV; widen it on narrow/portrait stages so the palace does not clip left and right.
+    camera.fov = aspect < REF_ASPECT
+      ? Math.min(MAX_FOV, THREE.MathUtils.radToDeg(2 * Math.atan((baseHalfTan * REF_ASPECT) / Math.max(aspect, 0.45))))
+      : BASE_FOV;
     camera.updateProjectionMatrix();
+    renderNow();
     invalidate();
+  }
+
+  const resizeObserver = new ResizeObserver(([entry]) => {
+    syncSize(Math.round(entry.contentRect.width), Math.round(entry.contentRect.height));
   });
   resizeObserver.observe(container);
+  if (container.clientWidth && container.clientHeight) syncSize(container.clientWidth, container.clientHeight);
 
   const themeObserver = new MutationObserver(() => recolor());
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });

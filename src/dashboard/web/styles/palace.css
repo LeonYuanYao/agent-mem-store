@@ -68,8 +68,8 @@
 /* ---------- Overview ---------- */
 
 .palace-hero { display: flex; flex-direction: column; gap: 14px; }
-.palace-hero__head { display: flex; align-items: baseline; gap: 16px; }
-.palace-hero__sentence { font: 500 var(--step-2)/1.45 var(--font-display); color: var(--ink); letter-spacing: 0.01em; }
+.palace-hero__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+.palace-hero__sentence { font: 500 clamp(16px, 1.5vw, 20px)/1.45 var(--font-display); color: var(--ink); letter-spacing: 0.01em; }
 .palace-hero__link { margin-left: auto; font-size: var(--step--1); white-space: nowrap; }
 .palace-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-size: var(--step--1); color: var(--ink-2); }
 .palace-key__item { display: inline-flex; align-items: center; gap: 6px; }
@@ -133,10 +133,10 @@
 .palace-halls__mix { width: 40%; min-width: 160px; vertical-align: middle !important; }
 .palace-halls .proportion { height: 8px; }
 
-.palace-stars__note { flex: 1 1 360px; min-width: 0; }
+.palace-stars__note { flex: 1 1 260px; min-width: 0; }
 
-.starmap { position: relative; width: 100%; }
-.starmap__svg { display: block; width: 100%; cursor: grab; user-select: none; }
+.starmap { position: relative; width: 100%; height: clamp(340px, calc(100vh - 300px), 860px); height: clamp(340px, calc(100dvh - 300px), 860px); }
+.starmap__svg { display: block; width: 100%; height: 100%; cursor: grab; user-select: none; }
 .starmap__svg:active { cursor: grabbing; }
 .starmap__frame { fill: var(--surface); stroke: var(--line); }
 .starmap__point { fill: var(--c); stroke: var(--surface); stroke-width: 1; cursor: pointer; transition: opacity 160ms ease; }
@@ -150,8 +150,7 @@
 /* ---------- 立体宫殿 (3D) ---------- */
 
 .p3d { display: flex; flex-direction: column; gap: 14px; }
-.p3d-main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
-@media (max-width: 1180px) { .p3d-main { grid-template-columns: minmax(0, 1fr); } }
+.p3d-main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 25%, 440px); gap: 16px; align-items: start; }
 
 .p3d-stage-wrap {
   position: relative; border: 1px solid var(--line); border-radius: var(--radius-m); overflow: hidden;
@@ -159,7 +158,7 @@
     radial-gradient(ellipse at 50% 38%, color-mix(in srgb, var(--surface) 92%, transparent), transparent 70%),
     linear-gradient(180deg, var(--paper), color-mix(in srgb, var(--surface-2) 70%, var(--paper)));
 }
-.p3d-stage { position: relative; height: clamp(560px, 72vh, 860px); }
+.p3d-stage { position: relative; height: clamp(460px, calc(100vh - 280px), 920px); height: clamp(460px, calc(100dvh - 280px), 920px); }
 .p3d-canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; cursor: grab; }
 .p3d-canvas:active { cursor: grabbing; }
 .p3d-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--azurite); }
@@ -174,14 +173,34 @@
 .p3d-label:hover { border-color: var(--azurite); color: var(--azurite); }
 .p3d-label--global { border-color: var(--gamboge); background: color-mix(in srgb, var(--gamboge-soft) 88%, transparent); }
 .p3d-hint {
-  position: absolute; left: 12px; bottom: 10px; margin: 0; pointer-events: none;
+  position: absolute; left: 12px; bottom: 10px; max-width: calc(100% - 24px); margin: 0; pointer-events: none;
   padding: 3px 8px; border-radius: 3px; font-size: var(--step--1); color: var(--ink-3);
   background: color-mix(in srgb, var(--surface) 75%, transparent);
 }
 
 .palace-toggle__swatch--line { height: 3px; width: 14px; border-radius: 2px; }
 
-.p3d-side { display: flex; flex-direction: column; gap: 12px; max-height: clamp(560px, 72vh, 860px); overflow: auto; padding-right: 2px; }
+.p3d-side {
+  display: flex; flex-direction: column; gap: 12px;
+  max-height: clamp(460px, calc(100vh - 280px), 920px); max-height: clamp(460px, calc(100dvh - 280px), 920px);
+  overflow: auto; padding-right: 2px;
+}
+
+@container page (max-width: 920px) {
+  .p3d-main { grid-template-columns: minmax(0, 1fr); }
+  .p3d-stage { height: clamp(320px, 50vh, 520px); height: clamp(320px, 50dvh, 520px); }
+  .p3d-side { max-height: none; overflow: visible; padding-right: 0; }
+}
+
+@container page (max-width: 560px) {
+  .starmap { height: clamp(280px, 48vh, 420px); height: clamp(280px, 48dvh, 420px); }
+  .recent__summary { padding: 6px 14px 14px; }
+  .recent__group-title { padding: 12px 14px 2px; flex-wrap: wrap; }
+  .recent__merges { padding: 6px 14px 12px; }
+  .recent__runs { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .recent__runs dd { margin-bottom: 6px; }
+  .p3d-label { padding: 1px 6px; font-size: var(--step--1); }
+}
 .p3d-side__title { font: 600 var(--step-1)/1.3 var(--font-display); margin: 2px 0 8px; }
 .p3d-insights { display: flex; flex-direction: column; gap: 8px; }
 .p3d-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-m); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }

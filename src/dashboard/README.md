@@ -140,5 +140,10 @@ To look at the UI on real data without installing: `memstore dashboard serve --p
 Design system tokens live at the top of [web/styles.css](web/styles.css): mineral-pigment palette
 (石青 azurite, 石绿 malachite, 藤黄 gamboge, 朱砂 cinnabar for the Human-authored seal), Songti headings,
 PingFang UI text. The palace floor plan is the one bold visual; other pages stay quiet.
-The 3D palace reads the same tokens through `getComputedStyle` and recolors when the theme changes; it renders only
-when something moves, and its cleanup disposes the WebGL context, so leaving the view frees the GPU.
+The shell fills the full viewport width with fluid padding, switches the sidebar into a slide-over drawer
+below 900 px (keeping Vault status and theme switching accessible), and uses `@container page` queries so
+grids, panels and tables adapt to the available content width rather than fixed window sizes.
+The floor plan, semantic star map and 3D palace resize with both container width and viewport height;
+the 3D palace reads the same CSS tokens through `getComputedStyle`, recolors when the theme changes,
+widens its vertical FOV on narrow/portrait stages so the outer halls stay in frame, renders only when
+something moves, and disposes the WebGL context on cleanup so leaving the view frees the GPU.

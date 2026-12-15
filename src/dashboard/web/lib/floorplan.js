@@ -11,11 +11,11 @@ import { AUTHORITY_LABELS, CATEGORY_LABELS, categoryColor, categoryRank, clip, l
 const MODES = {
   full: {
     margin: 4, platform: 14, steps: 12, outerWall: 8, innerWall: 4, pad: 10, labelHeight: 30,
-    nameSize: 15, countSize: 11.5, door: 22, entrance: 34, minPitch: 5, maxPitch: 26, scaleBar: 26
+    nameSize: 15, countSize: 11.5, door: 22, entrance: 34, minPitch: 5, maxPitch: 32, scaleBar: 26
   },
   compact: {
     margin: 2, platform: 9, steps: 8, outerWall: 6, innerWall: 3, pad: 6, labelHeight: 20,
-    nameSize: 13, countSize: 10.5, door: 14, entrance: 24, minPitch: 4, maxPitch: 17, scaleBar: 0
+    nameSize: 13, countSize: 10.5, door: 14, entrance: 24, minPitch: 4, maxPitch: 22, scaleBar: 0
   }
 };
 
@@ -208,17 +208,26 @@ function layoutAt(rooms, inner, pitch, mode, labelWidths, nameWidths, axial) {
   place(axial.left, { x: inner.x, y: inner.y, w: leftWidth, h: inner.h });
   place(axial.right, { x: center.x + centerWidth, y: inner.y, w: inner.x + inner.w - center.x - centerWidth, h: inner.h });
   if (sideRows) {
-    let y = inner.y + inner.h - sideRows.depths.reduce((acc, depth) => acc + depth, 0);
-    rects[axial.global] = { x: center.x, y: inner.y, w: centerWidth, h: Math.max(0, y - inner.y) };
-    sideRows.rows.forEach((row, rowIndex) => {
-      const depth = sideRows.depths[rowIndex];
-      const width = centerWidth / row.length;
-      row.forEach((index, column) => {
-        const x = center.x + column * width;
-        rects[index] = { x, y, w: column === row.length - 1 ? center.x + centerWidth - x : width, h: depth };
+    const sideTotal = sideRows.depths.reduce((acc, depth) => acc + depth, 0);
+    const minGlobal = mode.labelHeight + mode.pad + mode.innerWall + pitch;
+    if (inner.h - sideTotal >= minGlobal) {
+      let y = inner.y + inner.h - sideTotal;
+      rects[axial.global] = { x: center.x, y: inner.y, w: centerWidth, h: y - inner.y };
+      sideRows.rows.forEach((row, rowIndex) => {
+        const depth = sideRows.depths[rowIndex];
+        const width = centerWidth / row.length;
+        row.forEach((index, column) => {
+          const x = center.x + column * width;
+          rects[index] = { x, y, w: column === row.length - 1 ? center.x + centerWidth - x : width, h: depth };
+        });
+        y += depth;
       });
-      y += depth;
-    });
+    } else {
+      const hallHeight = Math.max(minGlobal, (inner.h * weights[axial.global]) / sum(centerIndexes));
+      const clampedGlobal = Math.min(hallHeight, inner.h * 0.45);
+      rects[axial.global] = { x: center.x, y: inner.y, w: centerWidth, h: clampedGlobal };
+      place(axial.center, { x: center.x, y: inner.y + clampedGlobal, w: centerWidth, h: Math.max(0, inner.h - clampedGlobal) });
+    }
   } else if (axial.center.length > 6) {
     const hallHeight = (inner.h * weights[axial.global]) / sum(centerIndexes);
     rects[axial.global] = { x: center.x, y: inner.y, w: centerWidth, h: hallHeight };
@@ -438,7 +447,8 @@ function drawPlan(plan, mode, options, reveal) {
   for (const x of [stepLeft + side, stepLeft + stepWidth - side]) {
     steps.appendChild(s("line", { class: "floorplan__step", x1: x, x2: x, y1: stepTop, y2: stepTop + mode.steps }));
   }
-  const treads = options.compact ? 2 : 3;
+  const isCompact = mode === MODES.compact;
+  const treads = isCompact ? 2 : 3;
   for (let index = 1; index <= treads; index += 1) {
     const y = stepTop + (mode.steps * index) / (treads + 1);
     steps.appendChild(s("line", { class: "floorplan__step", x1: stepLeft + side, x2: stepLeft + stepWidth - side, y1: y, y2: y }));
@@ -468,7 +478,7 @@ function drawPlan(plan, mode, options, reveal) {
   // The central hall is drawn with an eave line (檐线) inside its walls, the one hall that gets it.
   for (const hall of halls) {
     if (hall.room.kind !== "global") continue;
-    const inset = options.compact ? 3 : 4;
+    const inset = isCompact ? 3 : 4;
     svg.appendChild(s("rect", {
       class: "floorplan__eave",
       ...rectAttributes({ x: hall.floor.x + inset, y: hall.floor.y + inset, w: hall.floor.w - 2 * inset, h: hall.floor.h - 2 * inset })
@@ -539,7 +549,7 @@ function drawPlan(plan, mode, options, reveal) {
     if (available < 18) continue;
     const countText = room.kind === "global" ? `全局 ${num(room.total)}` : num(room.total);
     const countWidth = textWidth(countText, plan.countFont);
-    const sealWidth = room.human && !options.compact ? textWidth(num(room.human), plan.countFont) + mode.countSize + 4 : 0;
+    const sealWidth = room.human && !isCompact ? textWidth(num(room.human), plan.countFont) + mode.countSize + 4 : 0;
     const fullName = roomName(room);
     const nameWidth = textWidth(fullName, plan.nameFont);
     // The name wins over the count: counts are also in the tooltip and the hall table.
@@ -579,9 +589,11 @@ function drawPlan(plan, mode, options, reveal) {
       const y = floor.y + mode.labelHeight;
       const barWidth = Math.max(0, floor.w - 2 * mode.pad);
       const shares = Object.entries(room.categories ?? {}).sort(([left], [right]) => categoryRank(left) - categoryRank(right));
+      const shareHeight = Math.max(0, Math.min(10, floor.h - mode.labelHeight - mode.pad));
+      if (shareHeight <= 0) continue;
       for (const [category, count] of shares) {
         const width = (count / Math.max(1, room.total)) * barWidth;
-        svg.appendChild(s("rect", { class: "floorplan__share", x, y, width, height: Math.min(10, floor.h - mode.labelHeight - mode.pad), fill: categoryColor(category) }));
+        svg.appendChild(s("rect", { class: "floorplan__share", x, y, width, height: shareHeight, fill: categoryColor(category) }));
         x += width;
       }
     }
@@ -654,37 +666,64 @@ function applyHighlight(drawn, options) {
  * The returned element has `update({ highlightCategory, highlightHuman })` to change highlights in place.
  */
 export function floorplan(rooms, options = {}) {
-  const mode = options.compact ? MODES.compact : MODES.full;
   const state = { ...options };
   const host = h("div", { class: ["floorplan-host", options.compact && "floorplan-host--compact"] });
   let lastWidth = 0;
+  let lastHeight = 0;
   let drawn;
   let revealed = false;
+  let frame = 0;
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const draw = (width) => {
-    const height = typeof options.height === "function" ? options.height(width) : options.height ?? Math.round(width * 0.5);
+  const heightFor = (width) => (typeof options.height === "function" ? options.height(width) : options.height ?? Math.round(width * 0.5));
+  const draw = (width, height) => {
+    const activeMode = options.compact || width < 560 ? MODES.compact : MODES.full;
     host.style.height = `${height}px`;
-    const plan = computePlan(rooms, width, height, mode);
+    const plan = computePlan(rooms, width, height, activeMode);
     const reveal = !revealed && !reduceMotion;
     revealed = true;
-    drawn = drawPlan(plan, mode, state, reveal);
+    drawn = drawPlan(plan, activeMode, state, reveal);
     applyHighlight(drawn, state);
     mount(host, drawn.svg);
   };
-  const observer = new ResizeObserver((entries) => {
-    const width = Math.floor(entries[0]?.contentRect.width ?? 0);
-    if (width > 0 && Math.abs(width - lastWidth) > 4) {
-      lastWidth = width;
-      draw(width);
+  const sync = (measuredWidth) => {
+    if (!host.isConnected) {
+      cleanup();
+      return;
     }
-    if (!host.isConnected) observer.disconnect();
+    const width = Math.floor(measuredWidth ?? host.getBoundingClientRect().width);
+    if (width <= 0) return;
+    const height = Math.max(160, Math.round(heightFor(width)));
+    if (Math.abs(width - lastWidth) > 4 || Math.abs(height - lastHeight) > 4) {
+      lastWidth = width;
+      lastHeight = height;
+      draw(width, height);
+    }
+  };
+  const onWindowResize = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      sync();
+    });
+  };
+  const observer = new ResizeObserver((entries) => {
+    sync(entries[0]?.contentRect.width);
   });
+  const cleanup = () => {
+    observer.disconnect();
+    window.removeEventListener("resize", onWindowResize);
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+  };
   observer.observe(host);
+  if (typeof options.height === "function") window.addEventListener("resize", onWindowResize);
   host.update = (next) => {
     Object.assign(state, next);
     applyHighlight(drawn, state);
   };
-  host.disconnect = () => observer.disconnect();
+  host.disconnect = cleanup;
   return host;
 }
 

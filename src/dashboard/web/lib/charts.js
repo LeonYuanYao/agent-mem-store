@@ -15,6 +15,7 @@ function responsive(draw, className = "chart-host") {
       lastWidth = width;
       mount(host, draw(width));
     }
+    if (!host.isConnected) observer.disconnect();
   });
   observer.observe(host);
   return host;
@@ -47,7 +48,7 @@ export function bars(options) {
   const { labels, series, stacked = true, height = 200, formatX = shortDate, formatY, onClick, tooltip } = options;
   return responsive((width) => {
     const margin = { top: 10, right: 8, bottom: 24, left: 36 };
-    const innerWidth = width - margin.left - margin.right;
+    const innerWidth = Math.max(40, width - margin.left - margin.right);
     const innerHeight = height - margin.top - margin.bottom;
     const totals = labels.map((_, index) => stacked
       ? series.reduce((sum, item) => sum + (item.values[index] ?? 0), 0)
@@ -117,7 +118,7 @@ export function lines(options) {
   const { labels, series, height = 200, formatX = shortDate, formatY, yMax } = options;
   return responsive((width) => {
     const margin = { top: 10, right: 12, bottom: 24, left: 40 };
-    const innerWidth = width - margin.left - margin.right;
+    const innerWidth = Math.max(40, width - margin.left - margin.right);
     const innerHeight = height - margin.top - margin.bottom;
     const values = series.flatMap((item) => item.values.filter((value) => value !== null && value !== undefined));
     const max = yMax ?? niceMax(Math.max(0, ...values));

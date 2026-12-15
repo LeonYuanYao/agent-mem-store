@@ -62,7 +62,8 @@ const state = {
   cleanup: undefined,
   renderToken: 0,
   navLinks: new Map(),
-  inboxCount: undefined
+  inboxCount: undefined,
+  navOpen: false
 };
 
 const titleNode = h("h1", { class: "topbar__title" });
@@ -71,6 +72,16 @@ const toolsNode = h("div", { class: "topbar__tools" });
 const pageNode = h("main", { class: "page", id: "page", tabindex: "-1" });
 const liveDot = h("span", { class: "live-dot", title: "Dashboard 服务" });
 const vaultNode = h("span", null, "");
+let shellNode;
+let menuButton;
+let navBackdrop;
+
+function setNavOpen(open) {
+  state.navOpen = Boolean(open);
+  shellNode?.classList.toggle("is-nav-open", state.navOpen);
+  menuButton?.setAttribute("aria-expanded", String(state.navOpen));
+  if (navBackdrop) navBackdrop.hidden = !state.navOpen;
+}
 
 const searchInput = h("input", {
   class: "input input--search",
@@ -129,17 +140,23 @@ const refreshButton = h("button", {
 
 function setInboxCount(count) {
   state.inboxCount = count;
+  const labelText = count ? (count > 99 ? "99+" : String(count)) : "";
   const link = state.navLinks.get("inbox");
-  if (!link) return;
-  link.querySelector(".nav__count")?.remove();
-  if (count) link.appendChild(h("span", { class: "nav__count", title: `${count} 项待处理` }, count > 99 ? "99+" : String(count)));
+  if (link) {
+    link.querySelector(".nav__count")?.remove();
+    if (count) link.appendChild(h("span", { class: "nav__count", title: `${count} 项待处理` }, labelText));
+  }
+  if (menuButton) {
+    menuButton.querySelector(".nav-toggle__badge")?.remove();
+    if (count) menuButton.appendChild(h("span", { class: "nav-toggle__badge", "aria-hidden": "true" }, labelText));
+  }
 }
 
 function buildShell() {
   const nav = h("nav", { class: "nav", "aria-label": "主导航" }, NAV.map((group) => h("div", { class: "nav__group" },
     h("span", { class: "nav__heading" }, group.heading),
     group.items.map((item) => {
-      const link = h("a", { class: "nav__link", href: href(item.path) }, icon(item.icon), item.label);
+      const link = h("a", { class: "nav__link", href: href(item.path), onClick: () => setNavOpen(false) }, icon(item.icon), item.label);
       state.navLinks.set(item.key, link);
       return link;
     }))));
@@ -153,18 +170,39 @@ function buildShell() {
       void render();
     }
   }, icon("sun", "btn__icon"), h("span", null, document.documentElement.dataset.theme === "dark" ? "浅色" : "深色"));
-  const sidebar = h("aside", { class: "sidebar" },
-    h("a", { class: "brand", href: href("/overview") },
-      brandMark(),
-      h("span", null, h("span", { class: "brand__name" }, "记忆宫殿"), h("br"), h("span", { class: "brand__sub" }, "MemStore Dashboard"))),
+  const closeNavButton = h("button", {
+    class: "btn btn--ghost nav-close", type: "button", title: "收起导航", "aria-label": "收起导航",
+    onClick: () => {
+      setNavOpen(false);
+      menuButton?.focus();
+    }
+  }, icon("x", "btn__icon"));
+  const sidebar = h("aside", { class: "sidebar", id: "sidebar-nav" },
+    h("div", { class: "sidebar__head" },
+      h("a", { class: "brand", href: href("/overview"), onClick: () => setNavOpen(false) },
+        brandMark(),
+        h("span", null, h("span", { class: "brand__name" }, "记忆宫殿"), h("br"), h("span", { class: "brand__sub" }, "MemStore Dashboard"))),
+      closeNavButton),
     nav,
     h("div", { class: "sidebar__foot" },
       h("span", { class: "sidebar__row" }, liveDot, vaultNode),
       h("span", { class: "sidebar__row" }, themeButton)));
+  menuButton = h("button", {
+    class: "btn btn--ghost nav-toggle", type: "button", title: "打开导航", "aria-label": "打开导航",
+    "aria-controls": "sidebar-nav", "aria-expanded": "false",
+    onClick: () => setNavOpen(!state.navOpen)
+  }, icon("menu", "btn__icon"));
+  navBackdrop = h("div", { class: "nav-backdrop", hidden: true, onClick: () => setNavOpen(false) });
   const topbar = h("header", { class: "topbar" },
+    menuButton,
     h("div", { class: "topbar__titles" }, titleNode, subtitleNode),
     toolsNode);
-  mount(document.getElementById("app"), h("div", { class: "shell" }, sidebar, h("div", { class: "main" }, topbar, pageNode)));
+  shellNode = h("div", { class: "shell" }, sidebar, navBackdrop, h("div", { class: "main" }, topbar, pageNode));
+  mount(document.getElementById("app"), shellNode);
+  const desktopMedia = matchMedia("(min-width: 901px)");
+  desktopMedia.addEventListener("change", (event) => {
+    if (event.matches) setNavOpen(false);
+  });
 }
 
 async function render() {
@@ -185,7 +223,7 @@ async function render() {
   }
   app.setTitle(matched.route.title, "");
   app.setTools();
-  const container = h("div", { class: "stack", style: { gap: "24px" } });
+  const container = h("div", { class: "stack page__content" });
   mount(pageNode, loading());
   try {
     const module = await import(`./pages/${matched.route.page}.js`);
@@ -219,6 +257,11 @@ async function start() {
   applyTheme(localStorage.getItem(THEME_KEY) ?? "auto");
   buildShell();
   document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.navOpen) {
+      setNavOpen(false);
+      menuButton?.focus();
+      return;
+    }
     const target = event.target;
     const typing = target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
     if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) {
@@ -227,6 +270,7 @@ async function start() {
     }
   });
   window.addEventListener("hashchange", () => {
+    setNavOpen(false);
     void render();
     window.scrollTo({ top: 0 });
   });

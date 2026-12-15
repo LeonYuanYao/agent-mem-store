@@ -307,7 +307,7 @@ function storagePanel(system) {
 
 export default async function render({ root, app }) {
   app.setTitle("系统状态");
-  const top = h("div", { class: "stack", style: { gap: "24px" } });
+  const top = h("div", { class: "stack page__content" });
   root.append(top);
   await load(top, () => app.api.get("/api/system"), (system) => {
     app.setTitle("系统状态", `MemStore 数据库结构 v${system.schemaVersion ?? "—"}`);

@@ -54,7 +54,7 @@ function hallTable(app, rooms) {
     }))));
 }
 
-function planView(app, query, result) {
+function planView(app, query, result, onCleanup) {
   const rooms = result.rooms;
   if (!rooms.length) {
     return panel({ body: empty("宫殿还是空的", "写下第一条记忆，或者等 Dreaming 夜里从你的会话里提炼。",
@@ -62,10 +62,15 @@ function planView(app, query, result) {
   }
   const state = { category: query.get("cat") ?? "", human: query.get("human") === "1" };
   const plan = floorplan(rooms, {
-    height: (width) => Math.round(Math.min(700, Math.max(470, width * 0.5))),
+    height: (width) => {
+      const maxByViewport = Math.max(420, Math.round(window.innerHeight - 270));
+      const minHeight = width < 560 ? 320 : 420;
+      return Math.round(Math.min(maxByViewport, Math.max(minHeight, width * 0.48)));
+    },
     highlightCategory: state.category,
     highlightHuman: state.human
   });
+  onCleanup?.(() => plan.disconnect?.());
   const sync = () => {
     plan.update({ highlightCategory: state.category, highlightHuman: state.human });
     // Record the filter in the URL without a hashchange, which would re-render the page.
@@ -184,8 +189,7 @@ function starMap(app, result, groups, highlight) {
     marks.forEach((mark, index) => mark.classList.toggle("is-dim", Boolean(highlight.key) && groupOf[index]?.key !== highlight.key));
   };
 
-  const draw = (width) => {
-    const height = Math.round(Math.min(720, Math.max(460, width * 0.56)));
+  const draw = (width, height) => {
     const pad = 22;
     const spanX = Math.max(1e-6, bounds.maxX - bounds.minX);
     const spanY = Math.max(1e-6, bounds.maxY - bounds.minY);
@@ -270,15 +274,20 @@ function starMap(app, result, groups, highlight) {
   };
 
   let lastWidth = 0;
+  let lastHeight = 0;
   const observer = new ResizeObserver((entries) => {
-    const width = Math.floor(entries[0]?.contentRect.width ?? 0);
-    if (width > 0 && Math.abs(width - lastWidth) > 4) {
+    const rect = entries[0]?.contentRect;
+    const width = Math.floor(rect?.width ?? 0);
+    const height = Math.floor(rect?.height ?? 0);
+    if (width > 0 && height > 0 && (Math.abs(width - lastWidth) > 4 || Math.abs(height - lastHeight) > 4)) {
       lastWidth = width;
-      mount(host, draw(width));
+      lastHeight = height;
+      mount(host, draw(width, height));
     }
     if (!host.isConnected) observer.disconnect();
   });
   observer.observe(host);
+  host.disconnect = () => observer.disconnect();
   host.reset = () => {
     view.scale = 1;
     view.x = 0;
@@ -311,7 +320,7 @@ const EMPTY_REASONS = {
   no_indexed_memories: ["检索索引里还没有在用的记忆", "新写入的记忆要等 worker 重建索引后才会出现在星图上。"]
 };
 
-function starsView(app, query, result) {
+function starsView(app, query, result, onCleanup) {
   if (!result.points.length) {
     const [title, text] = EMPTY_REASONS[result.reason] ?? ["星图暂时画不出来", "稍后刷新本页再试。"];
     return panel({ body: empty(title, text, h("a", { class: "btn btn--small", href: app.href("/system") }, "查看系统状态")) });
@@ -321,6 +330,7 @@ function starsView(app, query, result) {
   if (!groups.some((group) => group.key === state.focus)) state.focus = "";
   const highlight = { key: state.focus };
   const map = starMap(app, result, groups, highlight);
+  onCleanup?.(() => map.disconnect?.());
   const legendHost = h("div");
   // Record the focus in the URL without a hashchange, which would re-render the map and reset zoom.
   const sync = () => history.replaceState(null, "", app.href("/map", { view: "stars", color: state.color === "category" ? "category" : "", focus: state.focus }));
@@ -369,20 +379,24 @@ export default async function render({ root, query, app }) {
   root.append(
     tabs(VIEWS, view, (value) => app.navigate(app.href("/map", { view: value === "plan" ? "" : value }))),
     body);
-  let cleanup3d;
+  let cleanupView;
+  const setCleanup = (fn) => {
+    cleanupView?.();
+    cleanupView = fn;
+  };
   if (view === "plan") {
-    await load(body, () => app.api.get("/api/map/floorplan"), (result) => planView(app, query, result));
+    await load(body, () => app.api.get("/api/map/floorplan"), (result) => planView(app, query, result, setCleanup));
   } else if (view === "stars") {
-    await load(body, () => app.api.get("/api/map/semantic"), (result) => starsView(app, query, result));
+    await load(body, () => app.api.get("/api/map/semantic"), (result) => starsView(app, query, result, setCleanup));
   } else {
     await load(body, () => loadPalace3d(app), ({ module, rooms, relations }) => {
       const built = module.palace3dView(app, query, rooms, relations);
-      cleanup3d = built.cleanup;
+      setCleanup(built.cleanup);
       return built.element;
     });
   }
   return () => {
     hideTooltip();
-    cleanup3d?.();
+    cleanupView?.();
   };
 }

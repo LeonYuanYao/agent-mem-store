@@ -7,7 +7,10 @@ import { CATEGORY_LABELS, DREAM_STAGE_LABELS, ago, categoryColor, dateTime, labe
 import { button, chip, confirmAction, empty, figures, load, memoryList, panel, segmented, toast } from "../lib/ui.js";
 import { dreamErrorLabel, nightLabel } from "./dreams.js";
 
-const HERO_HEIGHT = (width) => Math.round(Math.min(340, Math.max(300, width * 0.27)));
+const HERO_HEIGHT = (width) => {
+  const maxByViewport = Math.max(320, Math.round(window.innerHeight * 0.44));
+  return Math.round(Math.min(maxByViewport, Math.max(300, width * 0.27)));
+};
 
 function heroSentence(rooms) {
   const total = rooms.reduce((sum, room) => sum + room.total, 0);
@@ -22,7 +25,7 @@ function planKey(rooms) {
     h("span", { class: "palace-key__item" }, h("span", { class: "palace-key__tile", "aria-hidden": "true" }), "一格是一条记忆"));
 }
 
-function hero(app, result) {
+function hero(app, result, onPlan) {
   const rooms = result.rooms;
   if (!rooms.length) {
     return panel({
@@ -30,11 +33,13 @@ function hero(app, result) {
         h("a", { class: "btn btn--primary", href: app.href("/remember") }, "新建记忆"))
     });
   }
+  const plan = floorplan(rooms, { compact: true, height: HERO_HEIGHT });
+  onPlan?.(plan);
   return h("section", { class: "palace-hero", "aria-label": "宫殿平面图" },
     h("div", { class: "palace-hero__head" },
       h("p", { class: "palace-hero__sentence" }, heroSentence(rooms)),
       h("a", { class: "palace-hero__link", href: app.href("/map") }, "打开宫殿地图")),
-    floorplan(rooms, { compact: true, height: HERO_HEIGHT }),
+    plan,
     planKey(rooms));
 }
 
@@ -330,7 +335,11 @@ export default async function render({ root, app }) {
   const restHost = h("div", { class: "stack palace-overview" });
   root.append(heroHost, restHost);
 
-  const heroLoad = load(heroHost, () => app.api.get("/api/map/floorplan"), (result) => hero(app, result));
+  let heroPlan;
+  const heroLoad = load(heroHost, () => app.api.get("/api/map/floorplan"), (result) => hero(app, result, (plan) => {
+    heroPlan?.disconnect?.();
+    heroPlan = plan;
+  }));
   const restLoad = load(restHost, () => app.api.get("/api/overview"), (overview) => [
     figureRow(app, overview),
     recent.element,
@@ -344,4 +353,7 @@ export default async function render({ root, app }) {
       listPanel("最近新增", "按创建时间", overview.recent, { emptyTitle: "还没有记忆", emptyText: "到「新建记忆」写下第一条。" }))
   ]);
   await Promise.all([heroLoad, recent.ready, restLoad]);
+  return () => {
+    heroPlan?.disconnect?.();
+  };
 }
