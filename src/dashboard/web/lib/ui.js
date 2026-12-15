@@ -194,14 +194,16 @@ export async function load(target, factory, render) {
 
 // ---------- Controls ----------
 
-/** Segmented control: options [{ value, label }]; calls onChange(value). */
+/** Segmented control: options [{ value, label, disabled?, title? }]; calls onChange(value). */
 export function segmented(options, current, onChange, ariaLabel) {
   return h("div", { class: "segmented", role: "group", "aria-label": ariaLabel },
     options.map((option) => h("button", {
       type: "button",
       class: "segmented__item",
+      disabled: Boolean(option.disabled),
+      title: option.title,
       "aria-pressed": String(option.value === current),
-      onClick: () => onChange(option.value)
+      onClick: () => { if (!option.disabled) onChange(option.value); }
     }, option.label)));
 }
 

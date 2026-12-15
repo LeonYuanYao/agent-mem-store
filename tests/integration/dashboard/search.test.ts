@@ -102,14 +102,15 @@ describe("dashboard search over an indexed fixture", () => {
 
   test("memory detail lists similar memories from the active index", async () => {
     const response = await callDashboard(server, "/api/memories/M:3");
-    const detail = response.body.result as { neighbors: { items: (MemorySummary & { similarity: number })[]; reason: string | null } };
+    const detail = response.body.result as { neighbors: { items: (MemorySummary & { score: number; similarity: number })[]; reason: string | null } };
     expect(detail.neighbors.reason).toBeNull();
     expect(detail.neighbors.items.length).toBeGreaterThan(0);
     expect(detail.neighbors.items.length).toBeLessThanOrEqual(8);
     expect(detail.neighbors.items.map((item) => item.label)).not.toContain("M:3");
     expect(detail.neighbors.items.every((item) => item.lifecycle === "active")).toBe(true);
-    const similarities = detail.neighbors.items.map((item) => item.similarity);
-    expect(similarities).toEqual([...similarities].sort((left, right) => right - left));
+    const scores = detail.neighbors.items.map((item) => item.score);
+    expect(scores).toEqual([...scores].sort((left, right) => right - left));
+    expect(detail.neighbors.items.every((item) => typeof item.similarity === "number")).toBe(true);
 
     const archived = await callDashboard(server, "/api/memories/M:6");
     expect((archived.body.result as { neighbors: { reason: string } }).neighbors).toEqual({ items: [], reason: "not_active" });

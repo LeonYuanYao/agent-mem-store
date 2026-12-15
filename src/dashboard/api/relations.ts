@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { readDreamingConfiguration } from "../../dreaming/config.js";
+import { readMergeSuggestions } from "../../dreaming/merges.js";
 import {
   emptySemanticRelations,
   maximumSemanticMemories,
@@ -18,6 +20,7 @@ import {
   pairKey,
   readRelationDismissals
 } from "../relation-dismissals.js";
+import { isAutomaticMergeEnabled, resolveOpenMerges, type MergeAutoState } from "./inbox.js";
 import { memorySummary, summaryLookups, type MemorySummary } from "./shared.js";
 import { readActiveIndex, readVectors, vectorSetKey } from "./vectors.js";
 
@@ -64,6 +67,12 @@ export interface Dormant {
   readonly passedOver: readonly ({ readonly label: string } & Omissions)[];
 }
 
+export interface MergeMembership {
+  readonly id: string;
+  readonly title: string;
+  readonly auto: MergeAutoState;
+}
+
 export interface RelationsResult {
   readonly rules: typeof relationRules;
   readonly indexRevisionId: string | null;
@@ -76,8 +85,12 @@ export interface RelationsResult {
   readonly hubs: readonly { readonly label: string; readonly partners: number; readonly count: number }[];
   readonly dormant: Dormant;
   readonly neighbors: SemanticRelations["neighbors"];
-  /** Similar pairs and echoes the user marked as not the same knowledge, now hidden. */
+  /** Pairs filtered out of each current bucket by dismissals (counted under current bucketing, ADR-0208). */
+  readonly hidden: { readonly duplicates: number; readonly echoes: number };
+  /** Total entries stored in the dismissals file (matches what restore clears). */
   readonly dismissedPairs: number;
+  /** Active Memories that are `members` (not `others`) of an open merge suggestion (ADR-0208). */
+  readonly mergeMembership: Readonly<Record<string, MergeMembership>>;
 }
 
 /** Semantic relations depend only on the index revision and the Memories in it; they survive the cache clear after writes. */
@@ -214,7 +227,13 @@ async function omissionsOf(context: DashboardContext, memoryIds: readonly string
 }
 
 async function relations(context: DashboardContext): Promise<RelationsResult> {
-  const [records, lookups, dismissals] = await Promise.all([context.store.all(), summaryLookups(context), readRelationDismissals(context.runtimeRoot)]);
+  const [records, lookups, dismissals, mergeState, dreaming] = await Promise.all([
+    context.store.all(),
+    summaryLookups(context),
+    readRelationDismissals(context.runtimeRoot),
+    readMergeSuggestions(context.runtimeRoot),
+    readDreamingConfiguration(context.runtimeRoot).catch(() => undefined)
+  ]);
   const active = new Map<string, MemorySummary>();
   for (const record of records) if (record.lifecycle === "active") active.set(record.id, memorySummary(record, lookups));
   const idOf = new Map([...active.entries()].map(([id, memory]) => [memory.label, id]));
@@ -225,18 +244,33 @@ async function relations(context: DashboardContext): Promise<RelationsResult> {
     injectedTogether(context, active),
     omissionsOf(context, dormantIds(active, context.now()))
   ]);
+  const duplicates = semantic.relations.duplicates.filter(kept);
+  const echoes = semantic.relations.echoes.filter(kept);
+  const hidden = {
+    duplicates: semantic.relations.duplicates.length - duplicates.length,
+    echoes: semantic.relations.echoes.length - echoes.length
+  };
+  const mergeMembership: Record<string, MergeMembership> = {};
+  for (const entry of resolveOpenMerges(mergeState, records, isAutomaticMergeEnabled(dreaming))) {
+    for (const member of entry.members) {
+      if (member.lifecycle !== "active" || mergeMembership[member.label] !== undefined) continue;
+      mergeMembership[member.label] = { id: entry.suggestion.id, title: entry.suggestion.title, auto: entry.auto };
+    }
+  }
   return {
     rules: relationRules,
     indexRevisionId: semantic.indexRevisionId,
     semanticUnavailable: semantic.unavailable,
-    duplicates: semantic.relations.duplicates.filter(kept),
-    echoes: semantic.relations.echoes.filter(kept),
+    duplicates,
+    echoes,
     themes: semantic.relations.themes,
     together,
     hubs: hubsOf(together),
     dormant: dormantOf(active, context.now(), omissions),
     neighbors: semantic.relations.neighbors,
-    dismissedPairs: Object.keys(dismissals.pairs).length
+    hidden,
+    dismissedPairs: Object.keys(dismissals.pairs).length,
+    mergeMembership
   };
 }
 

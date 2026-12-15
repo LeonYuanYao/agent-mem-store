@@ -30,6 +30,8 @@ export interface InboxInstruction extends InstructionSuggestion {
   readonly label: string;
 }
 
+export type MergeAutoState = "off" | "checking" | "revising" | "queued" | "safety" | "declined" | "failed" | "interrupted";
+
 /** A merge suggestion (ADR-0200) whose members are all still as the draft saw them. */
 export interface InboxMerge extends Omit<MergeSuggestion, "members" | "others"> {
   readonly scopeName: string;
@@ -45,7 +47,19 @@ export interface InboxMerge extends Omit<MergeSuggestion, "members" | "others"> 
    * "interrupted" when an acceptance started and did not finish. Only "checking", "revising" and
    * "queued" are still the check's; the rest wait for the user.
    */
-  readonly auto: "off" | "checking" | "revising" | "queued" | "safety" | "declined" | "failed" | "interrupted";
+  readonly auto: MergeAutoState;
+}
+
+export interface OpenMergeEntry {
+  readonly suggestion: MergeSuggestion;
+  readonly members: readonly MemoryRecord[];
+  readonly auto: MergeAutoState;
+}
+
+export function isAutomaticMergeEnabled(
+  dreaming: Awaited<ReturnType<typeof readDreamingConfiguration>> | undefined
+): boolean {
+  return dreaming?.enabled === true && dreaming.merge_suggestions && dreaming.merge_auto;
 }
 
 export interface InboxParseError {
@@ -102,18 +116,18 @@ function parseIdList(source: unknown): string[] {
 }
 
 /**
- * Open merge suggestions whose members are all active at the revision the draft read. One that
- * went stale is left out; the next weekly pass drafts it again from the members as they are.
+ * Open merge suggestions whose members are all active at the revision the draft read (or already
+ * archived into the merged Memory by an interrupted acceptance), with their ADR-0201 automatic
+ * status. Shared with `GET /api/map/relations` (ADR-0208).
  */
-function openMerges(
+export function resolveOpenMerges(
   state: MergeSuggestionState,
   records: readonly MemoryRecord[],
-  lookups: Awaited<ReturnType<typeof summaryLookups>>,
   automatic: boolean
-): InboxMerge[] {
+): OpenMergeEntry[] {
   const byId = new Map(records.map((record) => [record.id, record]));
   const { suggestions, accepting } = state;
-  const merges: InboxMerge[] = [];
+  const entries: OpenMergeEntry[] = [];
   for (const suggestion of suggestions) {
     const members = suggestion.members.map((member) => byId.get(member.memoryId));
     // A member an interrupted acceptance already archived counts, so the merge can be finished.
@@ -122,25 +136,37 @@ function openMerges(
       record.revisionId === suggestion.members[position]?.revisionId) ||
       (merged !== undefined && record?.lifecycle === "archived" && record.memory?.successorMemoryId === merged));
     if (!current) continue;
+    const resolved = members.filter((record): record is MemoryRecord => record !== undefined);
     const check = suggestion.check;
-    const safety = members.some((record) => record?.memory?.importanceTags.includes(safetyImportanceTag) === true);
-    const auto: InboxMerge["auto"] = !automatic ? "off"
+    const safety = resolved.some((record) => record.memory?.importanceTags.includes(safetyImportanceTag) === true);
+    const auto: MergeAutoState = !automatic ? "off"
       : merged !== undefined ? "interrupted"
       : check === undefined ? "checking"
       : check.pass ? safety ? "safety" : overlapsDeclined(state, suggestion.members.map((member) => member.memoryId)) ? "declined" : "queued"
       : check.round === 1 && check.sameTopic ? "revising" : "failed";
-    merges.push({
-      ...suggestion,
-      auto,
-      scopeName: suggestion.scope.kind === "global" ? "全局" : projectName(lookups.projects, suggestion.scope.projectId),
-      members: members.flatMap((record) => record === undefined ? [] : [{ ...memorySummary(record, lookups), body: record.memory?.body ?? "" }]),
-      others: suggestion.others.flatMap((member) => {
-        const record = byId.get(member.memoryId);
-        return record?.lifecycle === "active" ? [memorySummary(record, lookups)] : [];
-      })
-    });
+    entries.push({ suggestion, members: resolved, auto });
   }
-  return merges.sort((left, right) => left.suggestedAt.localeCompare(right.suggestedAt) || left.id.localeCompare(right.id));
+  return entries.sort((left, right) =>
+    left.suggestion.suggestedAt.localeCompare(right.suggestion.suggestedAt) || left.suggestion.id.localeCompare(right.suggestion.id));
+}
+
+function openMerges(
+  state: MergeSuggestionState,
+  records: readonly MemoryRecord[],
+  lookups: Awaited<ReturnType<typeof summaryLookups>>,
+  automatic: boolean
+): InboxMerge[] {
+  const byId = new Map(records.map((record) => [record.id, record]));
+  return resolveOpenMerges(state, records, automatic).map(({ suggestion, members, auto }) => ({
+    ...suggestion,
+    auto,
+    scopeName: suggestion.scope.kind === "global" ? "全局" : projectName(lookups.projects, suggestion.scope.projectId),
+    members: members.map((record) => ({ ...memorySummary(record, lookups), body: record.memory?.body ?? "" })),
+    others: suggestion.others.flatMap((member) => {
+      const record = byId.get(member.memoryId);
+      return record?.lifecycle === "active" ? [memorySummary(record, lookups)] : [];
+    })
+  }));
 }
 
 async function collectInbox(context: DashboardContext): Promise<InboxItems> {
@@ -199,8 +225,7 @@ async function collectInbox(context: DashboardContext): Promise<InboxItems> {
       .filter((suggestion) => instructionState.dismissed[suggestion.memoryId] === undefined)
       .sort((left, right) => left.firstSuggestedAt.localeCompare(right.firstSuggestedAt) || left.memoryRef - right.memoryRef)
       .map((suggestion) => ({ ...suggestion, label: `M:${String(suggestion.memoryRef)}` })),
-    merges: openMerges(mergeState, records, lookups,
-      dreaming?.enabled === true && dreaming.merge_suggestions && dreaming.merge_auto),
+    merges: openMerges(mergeState, records, lookups, isAutomaticMergeEnabled(dreaming)),
     reviewDue: records
       .filter((record) => record.lifecycle === "active" &&
         (record.memory?.validity.state === "review_due" || record.memory?.validity.state === "invalid"))

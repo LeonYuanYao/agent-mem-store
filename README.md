@@ -310,11 +310,12 @@ previews the change.
   injection history and similar Memory;
 - search, a semantic star map, Projects, injection receipts, dreaming runs,
   pending items and system health;
-- a 3D palace (Three.js) with the relationships the data shows: highly similar
-  pairs, the same knowledge in two halls, Memories injected together, themes, hubs,
+- a 3D palace (Three.js) with the relationships the data shows: same-hall highly
+  similar pairs, cross-hall echoes, Memories injected together, themes, hubs,
   and Memories never injected (split into never offered by retrieval and offered
-  but always left out). A similar pair or an echo can be archived on either side,
-  or marked as not the same, right there.
+  but always left out). A similar pair or an echo can be archived on either side
+  or marked as not the same right there, and an echo can also be moved to Global
+  or another Project.
 
 Archive, restore, rescope, recategorize, new Human-authored Memory, merges and the answers to dreaming's
 suggestions call the same operations as the CLI, and the dashboard shows a preview

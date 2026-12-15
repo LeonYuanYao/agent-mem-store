@@ -8,6 +8,13 @@ import { applyMemoryCategoryChange, previewMemoryCategoryChange } from "../../op
 import { applyMemoryLifecycleChange, previewMemoryLifecycleChange } from "../../operations/memory-lifecycle.js";
 import { applyMemoryScopeChange, previewMemoryScopeChange } from "../../operations/memory-scope.js";
 import { rememberAssert } from "../../operations/remember.js";
+import {
+  centeredCosine,
+  centeredStats,
+  minimumCenteredNorm,
+  roundScore,
+  vectorCentering
+} from "../../quality/relations.js";
 import { inspectStandaloneCanonicalFile, SecretContentError, VaultRevisionConflictError } from "../../vault/index.js";
 import type { DashboardContext } from "../context.js";
 import { HttpError, queryInteger, queryString, type Route } from "../http.js";
@@ -421,7 +428,7 @@ async function neighbors(
   record: MemoryRecord,
   byId: ReadonlyMap<string, MemoryRecord>,
   lookups: SummaryLookups
-): Promise<{ readonly items: readonly (MemorySummary & { readonly similarity: number })[]; readonly reason: string | null }> {
+): Promise<{ readonly items: readonly (MemorySummary & { readonly score: number; readonly similarity: number })[]; readonly reason: string | null }> {
   const index = await activeIndexVectors(context);
   if (!("values" in index)) return { items: [], reason: index.reason };
   const ordinal = index.ordinals.get(record.id);
@@ -429,12 +436,25 @@ async function neighbors(
   if (ordinal === undefined || (ordinal + 1) * dimensions > index.values.length) {
     return { items: [], reason: record.lifecycle === "active" ? "not_indexed" : "not_active" };
   }
+  // Mean vector is computed fresh over the current active indexed set so archiving never drifts
+  // this page's scores from `GET /api/map/relations` (ADR-0208).
+  const activeEntries: { readonly id: string; readonly ordinal: number }[] = [];
+  for (const [id, other] of index.ordinals) {
+    if ((other + 1) * dimensions > index.values.length) continue;
+    if (byId.get(id)?.lifecycle !== "active") continue;
+    activeEntries.push({ id, ordinal: other });
+  }
+  if (activeEntries.length === 0) return { items: [], reason: "no_active_memories" };
+  const centering = vectorCentering(index.values, dimensions, activeEntries.map((entry) => entry.ordinal));
+  const targetStats = centeredStats(index.values, ordinal, centering);
+  if (targetStats.residualNorm < minimumCenteredNorm) {
+    return { items: [], reason: "zero_residual" };
+  }
   const vector = index.values.subarray(ordinal * dimensions, (ordinal + 1) * dimensions);
   const norm = Math.hypot(...vector) || 1;
-  const scored: { id: string; similarity: number }[] = [];
-  for (const [id, other] of index.ordinals) {
-    if (id === record.id || (other + 1) * dimensions > index.values.length) continue;
-    if (byId.get(id)?.lifecycle !== "active") continue;
+  const scored: { id: string; rawScore: number; score: number; similarity: number }[] = [];
+  for (const { id, ordinal: other } of activeEntries) {
+    if (id === record.id) continue;
     let dot = 0;
     let otherNorm = 0;
     const offset = other * dimensions;
@@ -443,12 +463,20 @@ async function neighbors(
       dot += (vector[position] ?? 0) * value;
       otherNorm += value * value;
     }
-    scored.push({ id, similarity: dot / (norm * (Math.sqrt(otherNorm) || 1)) });
+    const otherStats = centeredStats(index.values, other, centering);
+    const rawScore = centeredCosine(dot, targetStats, otherStats, centering);
+    if (rawScore === null) continue;
+    scored.push({
+      id,
+      rawScore,
+      score: roundScore(rawScore),
+      similarity: roundScore(dot / (norm * (Math.sqrt(otherNorm) || 1)))
+    });
   }
-  scored.sort((left, right) => right.similarity - left.similarity || left.id.localeCompare(right.id));
+  scored.sort((left, right) => right.rawScore - left.rawScore || right.similarity - left.similarity || left.id.localeCompare(right.id));
   const items = scored.slice(0, 8).flatMap((entry) => {
     const neighbor = byId.get(entry.id);
-    return neighbor === undefined ? [] : [{ ...memorySummary(neighbor, lookups), similarity: Math.round(entry.similarity * 1000) / 1000 }];
+    return neighbor === undefined ? [] : [{ ...memorySummary(neighbor, lookups), score: entry.score, similarity: entry.similarity }];
   });
   return { items, reason: null };
 }

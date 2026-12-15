@@ -4,14 +4,14 @@
 
 ## Responsibility
 
-Maintains compact representations and discovers/reviews duplicate or subsumption relationships. Also derives semantic relationships between active Memories from the retrieval index's vectors (similar pairs, echoes across halls, themes, neighbors), with no model call, for the dashboard's 3D palace and the weekly merge suggestions (ADR-0199, ADR-0200).
+Maintains compact representations and discovers/reviews duplicate or subsumption relationships. Also derives semantic relationships between active Memories from the retrieval index's vectors (same-hall similar pairs, cross-hall echoes, themes, neighbors), with no model call, for the dashboard's 3D palace, memory detail neighbors and weekly merge suggestions (ADR-0199, ADR-0200, ADR-0208).
 
 ## Start here
 
 - [pipeline.ts](pipeline.ts)
 - [enqueue.ts](enqueue.ts)
 - [duplicates.ts](duplicates.ts)
-- [relations.ts](relations.ts) — `semanticRelations`: mutual-nearest-neighbor rules over the index vectors; two Human-authored Memories never form an echo or join a theme through each other, since short hand-written rules resemble each other by phrasing.
+- [relations.ts](relations.ts) — `semanticRelations` and shared `vectorCentering` helpers: mean-centered cosine (`score`) with mutual top-3 rank for same-hall duplicates, cross-hall echoes and centered neighbors (two Human-authored Memories require `score >= 0.80`); raw cosine mutual neighbors kept exclusively for `themes` (ADR-0208).
 
 ## Flow and collaborators
 

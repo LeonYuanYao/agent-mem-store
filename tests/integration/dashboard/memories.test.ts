@@ -46,7 +46,7 @@ interface Detail extends Omit<MemorySummary, "injections"> {
     recent: { receiptId: string; createdAt: string; callerKind: string; query: string; band: string; outcome: string; score: number; rank: number; omissionReason: string | null }[];
   };
   dreaming: { createdRunId: string; updatedRunId: string; observationCount: number } | null;
-  neighbors: { items: (MemorySummary & { similarity: number })[]; reason: string | null };
+  neighbors: { items: (MemorySummary & { score: number; similarity: number })[]; reason: string | null };
 }
 
 async function list(server: DashboardServer, query = ""): Promise<ListResult> {
@@ -388,5 +388,41 @@ describe("dashboard memories (writes)", () => {
       const response = await callDashboard(server, "/api/memories", { body });
       expect(response.status, JSON.stringify(body)).toBe(400);
     }
+  });
+});
+
+describe("dashboard memories (centered neighbors)", () => {
+  let fixture: DashboardFixture;
+  let server: DashboardServer;
+
+  beforeAll(async () => {
+    fixture = await createDashboardFixture({ withIndex: true });
+    server = await startFixtureDashboard(fixture);
+  });
+
+  afterAll(async () => {
+    await server.close();
+    await fixture.cleanup();
+  });
+
+  test("returns centered scores matching palace neighbors and recomputes mean after archiving", async () => {
+    const beforeDetail = await detail(server, "M:2");
+    expect(beforeDetail.neighbors.reason).toBeNull();
+    expect(beforeDetail.neighbors.items.length).toBeGreaterThan(0);
+    expect(beforeDetail.neighbors.items.map((item) => item.score))
+      .toEqual([...beforeDetail.neighbors.items.map((item) => item.score)].sort((left, right) => right - left));
+
+    // Archive one unrelated active memory without rebuilding the retrieval index:
+    // both /api/memories/:ref and /api/map/relations must update the corpus mean identically.
+    const archived = await callDashboard(server, "/api/memories/M:8/lifecycle", { body: { action: "archive", apply: true } });
+    expect(archived.status).toBe(200);
+    const afterDetail = await detail(server, "M:2");
+    const relations = (await callDashboard(server, "/api/map/relations")).body.result as {
+      neighbors: Record<string, { label: string; score: number; similarity: number }[]>;
+    };
+    const palaceTop = relations.neighbors["M:2"] ?? [];
+    expect(afterDetail.neighbors.items.some((item) => item.label === "M:8")).toBe(false);
+    expect(afterDetail.neighbors.items.slice(0, palaceTop.length).map(({ label, score, similarity }) => ({ label, score, similarity })))
+      .toEqual(palaceTop);
   });
 });

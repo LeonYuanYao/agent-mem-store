@@ -6,6 +6,7 @@ import { legend } from "../lib/charts.js";
 import { floorplanCategories } from "../lib/floorplan.js";
 import { AUTHORITY_LABELS, CATEGORY_LABELS, label, num } from "../lib/format.js";
 import { button, confirmAction, empty, hideTooltip, panel, showTooltip } from "../lib/ui.js";
+import { openPairRescope } from "../lib/rescope.js";
 import { createPalaceScene } from "../lib/palace3d/scene.js";
 
 const LAYERS = [
@@ -26,6 +27,17 @@ const SEMANTIC_REASONS = {
   index_files_unreadable: "读不到检索索引的向量文件",
   no_indexed_memories: "检索索引里还没有在用的记忆",
   too_many_memories: "记忆太多，两两比较太慢，已跳过"
+};
+
+const MERGE_AUTO_LABELS = {
+  off: "待你处理",
+  checking: "等自动核对",
+  revising: "自动改稿中",
+  queued: "核对通过，将自动合并",
+  safety: "含安全记忆，需你确认",
+  declined: "曾拒绝/撤销过，需你确认",
+  failed: "自动核对未通过，需你确认",
+  interrupted: "上次合并中断，需继续完成"
 };
 
 function clip(text, length) {
@@ -57,10 +69,16 @@ function relatedTo(target, relations) {
   const other = (pair) => (pair.a === target ? pair.b : pair.a);
   const touches = (pair) => pair.a === target || pair.b === target;
   return {
-    duplicates: relations.duplicates.filter(touches).map((pair) => ({ label: other(pair), note: `相似度 ${pair.similarity.toFixed(3)}` })),
-    echoes: relations.echoes.filter(touches).map((pair) => ({ label: other(pair), note: `相似度 ${pair.similarity.toFixed(3)}` })),
+    duplicates: relations.duplicates.filter(touches).map((pair) => ({
+      label: other(pair), note: `相似度 ${pair.score.toFixed(3)}`, noteTitle: `原始余弦 ${pair.similarity.toFixed(3)}`
+    })),
+    echoes: relations.echoes.filter(touches).map((pair) => ({
+      label: other(pair), note: `相似度 ${pair.score.toFixed(3)}`, noteTitle: `原始余弦 ${pair.similarity.toFixed(3)}`
+    })),
     together: relations.together.filter(touches).map((pair) => ({ label: other(pair), note: `一起注入 ${num(pair.count)} 次` })),
-    neighbors: (relations.neighbors[target] ?? []).map((entry) => ({ label: entry.label, note: `相似度 ${entry.similarity.toFixed(3)}` })),
+    neighbors: (relations.neighbors[target] ?? []).map((entry) => ({
+      label: entry.label, note: `相似度 ${entry.score.toFixed(3)}`, noteTitle: `原始余弦 ${entry.similarity.toFixed(3)}`
+    })),
     theme: relations.themes.find((theme) => theme.members.includes(target)) ?? null
   };
 }
@@ -80,24 +98,32 @@ function focusForMemory(target, related) {
 
 // ---------- Insights ----------
 
-function pairItems(pairs, kind, note) {
-  return pairs.map((pair) => ({ kind: "pair", pair, note: note(pair), labels: [pair.a, pair.b], edges: [{ a: pair.a, b: pair.b, kind }] }));
+function pairItems(pairs, kind, note, noteTitle) {
+  return pairs.map((pair) => ({
+    kind: "pair",
+    pair,
+    note: note(pair),
+    noteTitle: noteTitle ? noteTitle(pair) : undefined,
+    labels: [pair.a, pair.b],
+    edges: [{ a: pair.a, b: pair.b, kind }]
+  }));
 }
 
-/** In an echo between the Global hall and a Project, the Project's Memory is the one that would be a copy. */
-function globalCopy(pair, index) {
+/** When an echo spans the Global hall and a Project, returns `{ global, project }`; otherwise null. */
+function globalSides(pair, index) {
   const roomA = index.get(pair.a)?.room;
   const roomB = index.get(pair.b)?.room;
-  if (roomA?.kind === "global" && roomB && roomB.kind !== "global") return pair.b;
-  if (roomB?.kind === "global" && roomA && roomA.kind !== "global") return pair.a;
+  if (roomA?.kind === "global" && roomB && roomB.kind !== "global") return { global: pair.a, project: pair.b };
+  if (roomB?.kind === "global" && roomA && roomA.kind !== "global") return { global: pair.b, project: pair.a };
   return null;
 }
 
 function buildInsights(relations, index) {
   const rules = relations.rules;
   const semanticNote = relations.semanticUnavailable ? `${SEMANTIC_REASONS[relations.semanticUnavailable] ?? "语义关联暂时算不出来"}，这一项暂时没有。` : null;
-  const hallsOf = (labels) => new Set(labels.map((item) => index.get(item)?.room.id)).size;
   const passedOver = new Map(relations.dormant.passedOver.map((entry) => [entry.label, entry]));
+  const mergeMembership = relations.mergeMembership ?? {};
+  const inPendingMerge = (pair) => Boolean(mergeMembership[pair.a] || mergeMembership[pair.b]);
   /** Memories grouped by hall, largest group first, as insight items. */
   const byHall = (labels, extra) => {
     const halls = new Map();
@@ -118,13 +144,17 @@ function buildInsights(relations, index) {
   return [
     {
       key: "duplicate", title: "高度相似", unit: "对", color: "var(--cinnabar)", unavailable: semanticNote,
-      text: `向量几乎一样（相似度 ≥ ${rules.duplicateSimilarity}）又互为最近邻的两条。多数是同一个话题拆成的几条，各讲一个方面，写入时已经比对过；少数是同一件事写了两遍。点开一对可以归档其中一条，或者标记「不是一回事」。`,
-      items: pairItems(relations.duplicates, "duplicate", (pair) => `相似度 ${pair.similarity.toFixed(3)}${hallsOf([pair.a, pair.b]) > 1 ? " · 跨厅" : ""}`)
+      text: `同一个厅里去掉全体记忆共有成分后仍高度相近（相似度 ≥ ${rules.duplicateScore}）且互为最近邻的两条（0 左右无关，越近 1 越像；两条都是手写需 ≥ ${rules.humanPairScore}）。多数是同一个话题拆成的几条，少数是同一件事写了两遍。点开一对可以归档其中一条，或者标记「不是一回事」。`,
+      items: pairItems(relations.duplicates, "duplicate",
+        (pair) => `相似度 ${pair.score.toFixed(3)}${inPendingMerge(pair) ? " · 待合并" : ""}`,
+        (pair) => `原始余弦 ${pair.similarity.toFixed(3)}`)
     },
     {
       key: "echo", title: "跨厅回响", unit: "对", color: "var(--gamboge)", unavailable: semanticNote,
-      text: "不同厅里内容相近的两条，可能讲同一件事，也可能只是同一话题。确实重复的：全局里已经有的，项目里那条可以归档；几个项目都用得上的，可以考虑升为全局。点开一对可以对照原文后直接处理。",
-      items: pairItems(relations.echoes, "echo", (pair) => `相似度 ${pair.similarity.toFixed(3)}${globalCopy(pair, index) ? " · 一条在正殿" : ""}`)
+      text: `不同厅里去掉全体记忆共有成分后仍相近（相似度 ≥ ${rules.echoScore}）且互为最近邻的两条（0 左右无关，越近 1 越像；两条都是手写需 ≥ ${rules.humanPairScore}）。可能是同一件事写了两遍，也可能是放错了厅或互补。点开一对可以对照原文归档，或移动到更合适的厅。`,
+      items: pairItems(relations.echoes, "echo",
+        (pair) => `相似度 ${pair.score.toFixed(3)}${globalSides(pair, index) ? " · 一条在正殿" : ""}${inPendingMerge(pair) ? " · 待合并" : ""}`,
+        (pair) => `原始余弦 ${pair.similarity.toFixed(3)}`)
     },
     {
       key: "together", title: "常一起被用", unit: "对", color: "var(--azurite)",
@@ -311,7 +341,7 @@ export function palace3dView(app, query, rooms, relations) {
       entries.map((entry) => h("button", { type: "button", class: "p3d-row", onClick: () => select(entry.label, { frame: true }) },
         memoryLink(entry.label),
         h("span", { class: "p3d-row__text" }, titleOf(index.get(entry.label)?.memory)),
-        h("span", { class: "p3d-row__note" }, entry.note))));
+        h("span", { class: "p3d-row__note", title: entry.noteTitle }, entry.note))));
   }
 
   function drawSelection() {
@@ -360,6 +390,18 @@ export function palace3dView(app, query, rooms, relations) {
 
   // ---------- Actions on a pair ----------
 
+  const mergeMembership = relations.mergeMembership ?? {};
+
+  function mergeWarningNode(target, verb) {
+    const merge = mergeMembership[target];
+    if (!merge) return null;
+    const status = MERGE_AUTO_LABELS[merge.auto] ?? merge.auto;
+    return h("p", { class: "care-item__warn" },
+      `注意：${target} 当前属于待处理合并建议「${merge.title}」（${status}），${verb}后该草稿会失效。`,
+      " ",
+      h("a", { href: app.href("/inbox") }, "去待处理查看"));
+  }
+
   function memoryPreview(target, verb) {
     const memory = index.get(target)?.memory;
     return h("div", { class: "preview-box p3d-preview" },
@@ -378,6 +420,7 @@ export function palace3dView(app, query, rooms, relations) {
       describe: (preview) => h("div", { class: "stack" },
         memoryPreview(target, "归档"),
         memoryPreview(keep, "保留"),
+        mergeWarningNode(target, "归档"),
         h("p", { class: "small" }, `归档后 ${target} 不再被注入或检索，${preview?.purgeAfter ? `正文保留到 ${preview.purgeAfter.slice(0, 10)}，` : ""}在那之前可以在它的详情页恢复。`)),
       confirmLabel: "归档",
       danger: true,
@@ -390,14 +433,36 @@ export function palace3dView(app, query, rooms, relations) {
     });
   }
 
+  function moveEcho(pair) {
+    const entries = [pair.a, pair.b].map((target) => {
+      const hit = index.get(target);
+      if (!hit) return null;
+      return {
+        label: target,
+        title: titleOf(hit.memory),
+        hallName: roomName(hit.room),
+        isGlobal: hit.room?.kind === "global",
+        projectId: hit.room?.kind === "global" ? null : hit.room?.id ?? null
+      };
+    }).filter(Boolean);
+    openPairRescope(entries, app, {
+      extraNotice: (target) => h("div", { class: "stack" },
+        mergeWarningNode(target, "移动"),
+        h("p", { class: "muted small" }, "如果两条讲的是同一件事，移过去会变成同厅重复，应该归档其中一条。"),
+        h("p", { class: "muted small" }, "新记忆要等检索索引重建后才会出现在关联里。")),
+      onDone: () => reload()
+    });
+  }
+
   function dismissPair(insight, pair) {
     const body = { a: pair.a, b: pair.b, kind: insight.key };
+    const hiddenNow = insight.key === "echo" ? (relations.hidden?.echoes ?? 0) : (relations.hidden?.duplicates ?? 0);
     confirmAction({
       title: "标记为不是一回事",
       preview: () => app.api.post("/api/map/relations/dismiss", { ...body, apply: false }),
       describe: () => h("div", { class: "stack" },
         h("p", null, `以后不再把 ${pair.a} 和 ${pair.b} 列为「${insight.title}」。两条记忆都不变。`),
-        relations.dismissedPairs ? null : h("p", { class: "muted small" }, "标错了可以在这张卡片底部「重新显示」。")),
+        hiddenNow ? null : h("p", { class: "muted small" }, "标错了可以在这张卡片底部「重新显示」。")),
       confirmLabel: "不是一回事",
       apply: () => app.api.post("/api/map/relations/dismiss", { ...body, apply: true }),
       onDone: () => reload()
@@ -408,23 +473,45 @@ export function palace3dView(app, query, rooms, relations) {
     confirmAction({
       title: "重新显示隐藏的关联",
       preview: () => app.api.post("/api/map/relations/restore", { apply: false }),
-      describe: (preview) => h("p", null, `重新显示 ${num(preview?.hidden ?? 0)} 对标记过「不是一回事」的高度相似和跨厅回响。`),
+      describe: (preview) => h("p", null, `清除全部 ${num(preview?.hidden ?? 0)} 条「不是一回事」标记（高度相似与跨厅回响两张卡片共用，包含已归档或不再达标的对），重新显示仍满足条件的关联。`),
       confirmLabel: "重新显示",
       apply: () => app.api.post("/api/map/relations/restore", { apply: true }),
       onDone: () => reload()
     });
   }
 
-  /** Under the open pair: archive either side, or say they are not the same knowledge. */
+  function mergeNotesForPair(pair) {
+    const grouped = new Map();
+    for (const target of [pair.a, pair.b]) {
+      const merge = mergeMembership[target];
+      if (!merge) continue;
+      const entry = grouped.get(merge.id) ?? { merge, labels: [] };
+      entry.labels.push(target);
+      grouped.set(merge.id, entry);
+    }
+    return [...grouped.values()].map(({ merge, labels }) => {
+      const status = MERGE_AUTO_LABELS[merge.auto] ?? merge.auto;
+      return h("p", { class: "muted small" },
+        `${labels.join("、")} 属于待处理合并建议「${merge.title}」（${status}） · `,
+        h("a", { href: app.href("/inbox") }, "去待处理"));
+    });
+  }
+
+  /** Under the open pair: archive either side, move (echoes only), or say they are not the same knowledge. */
   function pairActions(insight, item) {
     const pair = item.pair;
-    const copy = insight.key === "echo" ? globalCopy(pair, index) : null;
-    const order = copy === pair.b ? [pair.b, pair.a] : [pair.a, pair.b];
+    const sides = insight.key === "echo" ? globalSides(pair, index) : null;
+    const order = sides ? [sides.project, sides.global] : [pair.a, pair.b];
     return h("div", { class: "p3d-actions" },
-      copy ? h("p", { class: "muted small" }, `正殿里有相近的 ${copy === pair.a ? pair.b : pair.a}；如果讲的是同一件事，项目里的 ${copy} 就是多余的副本。`) : null,
+      sides ? h("p", { class: "muted small" },
+        `正殿里有相近的 ${sides.global}；如果讲的是同一件事，项目里的 ${sides.project} 是多余的副本；如果是项目里的细节处处都用得上，可以把它移到正殿。`) : null,
+      ...mergeNotesForPair(pair),
       h("div", { class: "p3d-actions__row" },
-        order.map((target) => button(target === copy ? `归档项目里的 ${target}` : `归档 ${target}`, () => archiveOne(insight, pair, target),
-          { small: true, variant: target === copy ? undefined : "ghost", iconName: "archive" })),
+        order.map((target) => button(`归档 ${target}`, () => archiveOne(insight, pair, target),
+          { small: true, variant: "ghost", iconName: "archive" })),
+        insight.key === "echo"
+          ? button("移动…", () => moveEcho(pair), { small: true, variant: "ghost", iconName: "move", title: "把其中一条改到更合适的厅或正殿" })
+          : null,
         button("不是一回事", () => dismissPair(insight, pair), { small: true, variant: "ghost", title: "以后不再把这两条列在这里" })));
   }
 
@@ -450,7 +537,7 @@ export function palace3dView(app, query, rooms, relations) {
     return h("button", {
       type: "button", class: ["p3d-row", "p3d-row--item", active && "is-active"], "aria-pressed": String(active),
       onClick: () => chooseInsight(insight.key, position)
-    }, h("span", { class: "p3d-row__body" }, body), h("span", { class: "p3d-row__note" }, item.note));
+    }, h("span", { class: "p3d-row__body" }, body), h("span", { class: "p3d-row__note", title: item.noteTitle }, item.note));
   }
 
   function drawInsights() {
@@ -478,8 +565,10 @@ export function palace3dView(app, query, rooms, relations) {
             insight.items.length > shown.length
               ? button(`再显示 ${num(insight.items.length - shown.length)} 项`, () => { expanded.add(insight.key); drawInsights(); }, { small: true, variant: "ghost" })
               : null) : null,
-          open && (insight.key === "duplicate" || insight.key === "echo") && relations.dismissedPairs
-            ? h("p", { class: "muted small p3d-card__foot" }, `另有 ${num(relations.dismissedPairs)} 对标记过「不是一回事」，已隐藏。`,
+          open && (insight.key === "duplicate" || insight.key === "echo") &&
+            (insight.key === "echo" ? relations.hidden?.echoes : relations.hidden?.duplicates) > 0
+            ? h("p", { class: "muted small p3d-card__foot" },
+              `另有 ${num(insight.key === "echo" ? relations.hidden.echoes : relations.hidden.duplicates)} 对标记过「不是一回事」，已隐藏。`,
               button("重新显示", () => restorePairs(), { small: true, variant: "ghost" }))
             : null);
       }));
@@ -531,7 +620,7 @@ export function palace3dView(app, query, rooms, relations) {
         h("p", { class: "p3d-hint" }, "拖动旋转 · 右键或 Shift 拖动平移 · 滚轮缩放 · 点方块看关联 · 双击打开")),
       h("aside", { class: "p3d-side" }, selectionHost, insightHost)),
     h("p", { class: "muted small" },
-      "正殿在中央，每个项目是围着它的一座厅，门朝正殿。一块方块是一条记忆，颜色是类别，高度随被注入的次数增长（对数），从没被注入过的平铺在地上；朱红小印是用户手写。弧线是从现有数据里算出的关联：同一次提问里一起被注入（石青）、不同厅里讲同一件事（藤黄）、高度相似（朱砂）；选中一条时另画出语义最近的几条（石绿）。"),
+      "正殿在中央，每个项目是围着它的一座厅，门朝正殿。一块方块是一条记忆，颜色是类别，高度随被注入的次数增长（对数），从没被注入过的平铺在地上；朱红小印是用户手写。弧线是从现有数据里算出的关联：同一次提问里一起被注入（石青）、跨厅回响（藤黄）、同厅高度相似（朱砂）；选中一条时另画出语义最近的几条（石绿）。"),
     legend(floorplanCategories(rooms).map((item) => ({ label: item.label, color: item.color }))));
 
   return {

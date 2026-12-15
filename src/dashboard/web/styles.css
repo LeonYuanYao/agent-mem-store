@@ -269,6 +269,7 @@ p { margin: 0; }
 .segmented__item { height: 30px; padding: 0 12px; border: 0; background: transparent; color: var(--ink-2); font: 500 var(--step--1)/1 var(--font-ui); cursor: pointer; white-space: nowrap; flex: none; }
 .segmented__item + .segmented__item { border-left: 1px solid var(--line); }
 .segmented__item[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.segmented__item:disabled { opacity: 0.42; cursor: not-allowed; }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }

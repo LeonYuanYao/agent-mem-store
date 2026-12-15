@@ -78,16 +78,25 @@ check without one shows its name, so add a label with each new check.
   also lists failed runs updated in the window and every unfinished run, and `merges`: merges made or undone in the
   window, automatic ones marked, each with `undoable` for the panel's 「撤销」 (ADR-0201). Keep the route ahead of
   `/api/dreams/:id`, which would otherwise read "recent" as a run ID. Read-only, like the digest.
-- `GET /api/map/relations` (ADR-0199) feeds the 3D palace. From the active index's vectors: `duplicates`
-  (shown as 高度相似: mostly facets of one topic, a few true repeats), `echoes` (the same knowledge in two halls),
-  `themes` (two Human-authored Memories never link) and every Memory's nearest `neighbors`; from retrieval
-  receipts: `together` (selected for the same user prompt at least twice), `hubs` and `dormant` (never injected,
-  written at least 30 days ago), split into `unseen` (never a candidate of a user prompt) and `passedOver` (a
-  candidate, never selected, with how often Jev rejected it and how often the rest of retrieval left it out; ADR-0200).
-  Pairs marked not the same are left out and counted in `dismissedPairs`.
+- `GET /api/map/relations` (ADR-0199, ADR-0208) feeds the 3D palace. From the active index's vectors:
+  same-hall `duplicates` (高度相似) and cross-hall `echoes` (跨厅回响) scored by mean-centered cosine
+  (`score`, with raw cosine kept in `similarity`) and mutual top-3 rank (two Human-authored Memories
+  require `score >= 0.80`), centered `neighbors` (top-5), and raw-cosine `themes` (unchanged for
+  weekly automatic merging); from retrieval receipts: `together` (selected for the same user prompt at
+  least twice), `hubs` and `dormant` (never injected, written at least 30 days ago), split into
+  `unseen` (never a candidate of a user prompt) and `passedOver` (a candidate, never selected, with how
+  often Jev rejected it and how often the rest of retrieval left it out; ADR-0200). Pairs marked not
+  the same are left out, counted per current bucket in `hidden: { duplicates, echoes }` alongside the
+  total stored `dismissedPairs`. `mergeMembership` maps active Memories that belong to an open merge
+  suggestion's `members` (reusing `openMerges` status from `inbox.ts`) so archive and rescope
+  confirmations warn before invalidating a draft.
+- `GET /api/memories/:ref` computes its top-8 `neighbors` with the same mean-centered `score` helper
+  over the current active indexed set, keeping similarity scores identical across the detail page and
+  the 3D palace (ADR-0208).
 - `POST /api/map/relations/dismiss` with `{ a, b, kind: "duplicate" | "echo", apply }` marks a pair 「不是一回事」;
   `POST /api/map/relations/restore` with `{ apply }` shows every marked pair again. Neither changes a Memory. The 3D
-  view also archives either side of a pair through `/api/memories/:ref/lifecycle`, with a reason naming the other.
+  view also archives either side of a pair through `/api/memories/:ref/lifecycle`, and moves either side of an echo
+  to Global or another Project through `/api/memories/:ref/scope` via the shared `web/lib/rescope.js` flow.
 - Merge suggestions (ADR-0200) are part of `GET /api/inbox` (`merges`): only those whose members
   are all active at the revision the draft read (or already archived into it by an interrupted acceptance, so it can be finished), each with the members' bodies and the theme's members left out.
   `POST /api/merges/:id/accept` with `{ apply, title?, statement?, detail? }` previews or merges through

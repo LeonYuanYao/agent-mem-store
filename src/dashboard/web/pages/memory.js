@@ -6,8 +6,9 @@ import { markdown } from "../lib/markdown.js";
 import { bars, legend } from "../lib/charts.js";
 import {
   authorityMark, button, categoryChip, categoryPicker, chip, confirmAction, copyText, empty, errorBox, icon, keyValues,
-  lifecycleChip, loading, memoryRow, modal, panel, safetyChip, scopeChip, segmented, select
+  lifecycleChip, loading, memoryRow, modal, panel, safetyChip, scopeChip
 } from "../lib/ui.js";
+import { openRescope } from "../lib/rescope.js";
 import {
   AUTHORITY_LABELS, BAND_LABELS, CALLER_LABELS, CATEGORY_LABELS, KNOWLEDGE_CATEGORIES, ORIGIN_LABELS, READ_OPERATION_LABELS,
   SAFETY_TAG, SENSITIVITY_LABELS, STARTUP_LABELS, VALIDITY_LABELS, ago, clip, date, dateTime, label, num
@@ -35,6 +36,8 @@ const NEIGHBOR_REASONS = {
   no_index: "检索索引还没建好，暂时算不出相似记忆。",
   not_indexed: "这条记忆还没进入检索索引，下次索引重建后就能看到相似记忆。",
   not_active: "只有在用的记忆参与相似度计算。",
+  no_active_memories: "检索索引里还没有在用的记忆。",
+  zero_residual: "这条记忆的向量和全体均值几乎重合，暂时算不出有区分度的相似记忆。",
   index_unreadable: "检索索引文件读不出来，稍后再试。"
 };
 
@@ -360,11 +363,23 @@ function provenancePanel(memory, app) {
 function neighborPanel(memory) {
   const neighbors = memory.neighbors ?? { items: [], reason: "no_index" };
   const body = neighbors.items.length
-    ? h("div", { class: "memlist" }, neighbors.items.map((item) => memoryRow(item, {
-      side: [h("span", { title: "向量余弦相似度" }, `相似度 ${item.similarity.toFixed(2)}`), h("span", null, ago(item.revisedAt))]
-    })))
+    ? h("div", { class: "memlist" }, neighbors.items.map((item) => {
+      const score = item.score ?? item.similarity;
+      return memoryRow(item, {
+        side: [
+          h("span", { title: `原始余弦 ${item.similarity.toFixed(3)}` }, `相似度 ${score.toFixed(3)}`),
+          h("span", null, ago(item.revisedAt))
+        ]
+      });
+    }))
     : h("p", { class: "muted small mdet-pad" }, NEIGHBOR_REASONS[neighbors.reason] ?? "没有找到相似的记忆。");
-  return panel({ title: "相似记忆", hint: "按检索索引里的向量相似度", flush: Boolean(neighbors.items.length), body, className: "mdet-neighbors" });
+  return panel({
+    title: "相似记忆",
+    hint: "按检索索引向量、去掉所有记忆共有成分后的相似度（0 左右无关，越近 1 越像）",
+    flush: Boolean(neighbors.items.length),
+    body,
+    className: "mdet-neighbors"
+  });
 }
 
 function factsPanel(memory, app) {
@@ -456,82 +471,6 @@ function openLifecycle(memory, app, action) {
       app.toast(archiving ? `${memory.label} 已归档` : `${memory.label} 已恢复`, "ok");
       void app.refreshInbox();
       app.rerender();
-    }
-  });
-}
-
-function openRescope(memory, app) {
-  const projects = [
-    ...(app.meta.projects ?? []),
-    ...(app.meta.otherProjects ?? []).map((project) => ({ ...project, activeCount: 0 }))
-  ].filter((project) => project.id !== memory.scope.projectId);
-  const choice = { scope: memory.scope.kind === "global" ? "project" : "global", projectId: projects[0]?.id ?? "" };
-  const reasonInput = h("input", { class: "input", type: "text", maxlength: "200", placeholder: "例如：其他项目也适用", "aria-label": "原因" });
-  const form = h("div", { class: "stack" });
-  const errorHost = h("div");
-  const draw = () => mount(form,
-    h("p", null, `${memory.label} 现在属于「${memory.scope.projectName}」。改作用域会新建一条记忆承接正文、来源和类别，原记忆归档并指向它。`),
-    h("div", { class: "field" }, h("span", { class: "field__label" }, "移到"),
-      segmented([{ value: "global", label: "全局" }, { value: "project", label: "项目" }], choice.scope, (value) => {
-        choice.scope = value;
-        draw();
-      }, "目标作用域")),
-    choice.scope === "project"
-      ? h("label", { class: "field" }, h("span", { class: "field__label" }, "项目"),
-        projects.length
-          ? select(projects.map((project) => ({
-            value: project.id,
-            label: project.activeCount ? `${project.name}（${num(project.activeCount)} 条）` : `${project.name}（还没有记忆）`
-          })), choice.projectId, (value) => { choice.projectId = value; })
-          : h("span", { class: "muted small" }, "没有其他已登记的项目。"))
-      : null,
-    h("label", { class: "field" }, h("span", { class: "field__label" }, "原因（可选）"), reasonInput),
-    errorHost);
-  draw();
-  modal({
-    title: `改作用域：${memory.label}`,
-    body: form,
-    actions: [
-      { label: "取消" },
-      {
-        label: "下一步",
-        variant: "primary",
-        onClick: (close) => {
-          if (choice.scope === "project" && !choice.projectId) {
-            mount(errorHost, errorBox(new Error("先选择目标项目。")));
-            return;
-          }
-          close();
-          confirmRescope(memory, app, { scope: choice.scope, ...(choice.scope === "project" ? { projectId: choice.projectId } : {}), ...(reasonInput.value.trim() ? { reason: reasonInput.value.trim() } : {}) });
-        }
-      }
-    ]
-  });
-}
-
-function confirmRescope(memory, app, request) {
-  const path = `${memoryPath(memory.label)}/scope`;
-  confirmAction({
-    title: `改作用域：${memory.label}`,
-    preview: () => app.api.post(path, { ...request, apply: false }),
-    describe: (preview) => preview.state === "unchanged"
-      ? h("p", null, `${memory.label} 已经在「${preview.toName}」里，不需要移动。`)
-      : h("div", { class: "stack" },
-        h("p", null, `把 ${memory.label} 从「${preview.fromName}」移到「${preview.toName}」。`),
-        h("ul", { class: "mdet-list" },
-          h("li", null, `在「${preview.toName}」新建一条记忆，正文、来源、类别和出处都不变，会拿到新的编号。`),
-          h("li", null, `${memory.label} 归档并指向新记忆；Dreaming 以后也认新记忆。`))),
-    confirmLabel: "移动",
-    apply: () => app.api.post(path, { ...request, apply: true }),
-    onDone: (result) => {
-      if (result.state === "unchanged") {
-        app.toast("作用域没有变化");
-        return;
-      }
-      app.toast(`已移到「${result.toName}」，新编号 ${result.successorLabel}`, "ok");
-      void app.refreshMeta?.();
-      if (result.successorLabel) app.navigate(app.href(`/memory/${encodeURIComponent(result.successorLabel)}`));
-      else app.rerender();
     }
   });
 }
