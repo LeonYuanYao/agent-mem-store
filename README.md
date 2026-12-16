@@ -499,9 +499,9 @@ cannot remove context a subagent inherited from its parent.
 | `appraise` | `true` | Keep only items of lasting value; runs started by `remember extract` are not appraised |
 | `check_refinements` | `true` | Withdraw verifier rewrites that no longer say what the claim said |
 | `recent_work`, `recent_work_idle_minutes`, `recent_work_days` | `true`, `20`, `7` | Recent-work notes, when to write them, how long they last |
-| `catch_all_projects` | `true` | Schedule runs for the catch-all Project |
+| `catch_all_projects` | `true` | Schedule runs and write recent-work notes for the catch-all Project |
 | `skip_roots` | `[]` | No scheduled runs or recent-work notes for Projects entirely under these directories; capture, injection and `dream run` are unaffected |
-| `host_skill_roots` | `[]` | Skill directories agents load; in a Git Project, knowledge that every agent working there loads from them is not written as Memory |
+| `host_skill_roots` | `[]` | Skill directories agents load; knowledge that every agent working in a Project loads from them is not written as Memory |
 | `host_instruction_files` | `[]` | Instruction files every session loads; apply treats them as Human-authored |
 | `instruction_suggestions` | `true` | Suggest Global rules for `host_instruction_files` |
 | `merge_suggestions` | `true` | Draft merges of one topic's dreaming Memories once a week |
@@ -512,6 +512,14 @@ cannot remove context a subagent inherited from its parent.
 The section is validated as a whole: an unknown or misspelled key makes it invalid,
 and dreaming falls back to the defaults, which means off. `memstore doctor` reports
 the offending key under `runtime_config`.
+
+**`[projects]`**
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `container_roots` | `[]` | Parent directories whose direct non-hidden plain (non-Git) child directories auto-register as independent Projects on first Session, even when an enclosing catch-all root (such as `~`) is registered (ADR-0209). Git repositories always take precedence |
+
+Plain-directory Projects and hybrid workspaces (a plain root containing nested independent Git repositories) participate in nightly dreaming verification alongside Git repositories: nested Git repos verify against their Git baselines, while a single admitted plain root verifies against its live working tree with `.git`/virtualenv pruning, secret filtering and a self-evidence guard (ADR-0209).
 
 **`[jev]`** configures the optional [Jev relevance filter](#optional-jev-relevance-filter).
 
@@ -594,9 +602,8 @@ model work succeeds again. To resume it yourself after fixing the cause, run
 `memstore operation retry RUN_ID --preview`, then again without `--preview`; it
 continues from the failed page and keeps completed pages.
 
-`doctor` also validates `[dreaming]`, `[jev]` and `[adapters]` in `config.toml`: a
-misspelled key or invalid value, which would otherwise silently turn dreaming or Jev
-off, shows up as a `runtime_config` warning naming the key.
+`doctor` also validates `[dreaming]`, `[jev]`, `[adapters]` and `[projects]` in `config.toml`: a
+misspelled key, invalid value, or conflicting `container_roots` entry shows up as a `runtime_config` warning naming the key.
 
 ## Optional Jev relevance filter
 

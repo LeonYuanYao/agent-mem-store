@@ -1278,7 +1278,7 @@ async function runOperations(arguments_: readonly string[]): Promise<{ command: 
       const factory = configured.adapters?.dreamModel;
       if (factory === undefined) throw new MemStoreCommandError("dream_model_unavailable", "Dreaming model is unavailable.");
       const configuration = await readDreamingConfiguration(location.runtimeRoot);
-      const runId = await startDreamRun({ runtimeRoot: location.runtimeRoot, projectId, now });
+      const runId = await startDreamRun({ runtimeRoot: location.runtimeRoot, projectId, now, mode: configuration.mode });
       const steps: string[] = [];
       for (let iteration = 0; iteration < 2_000; iteration += 1) {
         const step = await runNextDreamStep({

@@ -23,11 +23,11 @@ async function installation() {
   return { configPath, runtimeConfig, inspect: () => inspectDoctor({ runtimeRoot, vaultRoot, deep: false }) };
 }
 
-test("valid or absent [dreaming], [jev] and [adapters] pass", async () => {
+test("valid or absent [dreaming], [jev], [adapters] and [projects] pass", async () => {
   const { configPath, runtimeConfig } = await installation();
   await expect(runtimeConfig()).resolves.toMatchObject({ state: "ok" });
   await appendFile(configPath, "\n[dreaming]\nenabled = true\nfresh_days = 7\ncodex_home = \"~/.codex-eval\"\n\n[jev]\nenabled = true\nthreshold = 0.6\n");
-  await expect(runtimeConfig()).resolves.toMatchObject({ state: "ok", detail: expect.stringContaining("[dreaming], [jev], [adapters] valid") as unknown });
+  await expect(runtimeConfig()).resolves.toMatchObject({ state: "ok", detail: expect.stringContaining("[dreaming], [jev], [adapters], [projects] valid") as unknown });
 });
 
 test("a typo or bad value in [dreaming], [jev] or [adapters] is a warning naming the section and key", async () => {
@@ -44,7 +44,7 @@ enabled = true
 threshold = 1.5
 `);
   const check = await runtimeConfig();
-  expect(check).toMatchObject({ state: "warning", recoveryCondition: expect.stringContaining("[dreaming], [jev] and [adapters]") as unknown });
+  expect(check).toMatchObject({ state: "warning", recoveryCondition: expect.stringContaining("[dreaming], [jev], [adapters] and [projects]") as unknown });
   expect(check?.detail).toMatch(/^\[dreaming\] is invalid \([^)]*\); the whole section falls back to its defaults, so dreaming is off\./u);
   expect(check?.detail).toContain("[dreaming].fresh_dayz: unknown key");
   expect(check?.detail).toContain("[dreaming].hour: Too big: expected number to be <=23");

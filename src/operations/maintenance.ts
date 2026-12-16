@@ -1,5 +1,6 @@
-import { access, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { access, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve, sep } from "node:path";
 import { createConnection } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { parse as parseToml, TomlError } from "smol-toml";
@@ -11,6 +12,9 @@ import { adapterSettingsSchema } from "../configuration/hook-display.js";
 import { jevConfigurationSchema } from "../configuration/jev.js";
 import { classifyLocalSensitivity } from "../contracts/sensitivity.js";
 import { dreamingConfigurationSchema } from "../dreaming/config.js";
+import { temporaryRootPattern } from "../dreaming/repo-map.js";
+import { isCatchAllRoot } from "../dreaming/tier.js";
+import { projectsConfigurationSchema, resolveContainerRootsDetailed } from "../projects/config.js";
 import { readManagedCodexHookStates, type CodexHookStateIssue } from "../integration/codex-hook-state.js";
 import { MemStoreCommandError } from "../contracts/envelope.js";
 import { inspectCaptureInbox } from "../capture/inbox.js";
@@ -37,7 +41,7 @@ const recoveryConditions: Readonly<Record<string, string>> = {
   candidate_pipeline: "No unevaluated waiting Candidate is older than 15 minutes; already evaluated waiting Candidates do not block health.",
   luna_operations: "Actionable blocked operations complete, retry successfully, or receive an explicit resolution; connectivity pauses remain separately visible.",
   governance: "Resolve the reported failure, explicitly retry the blocked run, and complete a successful page review. Capture and recall remain independently available.",
-  runtime_config: "[dreaming], [jev] and [adapters] in <runtime>/config.toml contain only known keys, each with a value of the expected type and range.",
+  runtime_config: "[dreaming], [jev], [adapters] and [projects] in <runtime>/config.toml contain only known keys, each with a valid value and non-conflicting container roots.",
   vault_catalog: "Every current catalog entry resolves to a valid Canonical Memory with the expected identity and revision."
 };
 
@@ -154,7 +158,8 @@ async function inspectCodexHooks(runtimeRoot: string): Promise<DoctorCheck | nul
 const runtimeSections: readonly { readonly name: string; readonly schema: z.ZodType; readonly effect: string }[] = [
   { name: "dreaming", schema: dreamingConfigurationSchema, effect: "the whole section falls back to its defaults, so dreaming is off" },
   { name: "jev", schema: jevConfigurationSchema, effect: "the whole section is unusable, so Jev filtering is skipped (configuration_unavailable)" },
-  { name: "adapters", schema: adapterSettingsSchema.strict(), effect: "unknown keys are ignored and invalid values fall back to their defaults; an invalid session_start_item_limit turns SessionStart injection off" }
+  { name: "adapters", schema: adapterSettingsSchema.strict(), effect: "unknown keys are ignored and invalid values fall back to their defaults; an invalid session_start_item_limit turns SessionStart injection off" },
+  { name: "projects", schema: projectsConfigurationSchema, effect: "the whole section falls back to empty container_roots" }
 ];
 
 /** A key as written in config.toml, unless it does not look like an ordinary key name. */
@@ -176,12 +181,12 @@ async function inspectRuntimeConfig(runtimeRoot: string): Promise<DoctorCheck> {
     document = z.record(z.string(), z.unknown()).parse(parseToml(await readFile(join(runtimeRoot, "config.toml"), "utf8")));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { name: "runtime_config", state: "ok", detail: "No config.toml; [dreaming], [jev] and [adapters] use their defaults." };
+      return { name: "runtime_config", state: "ok", detail: "No config.toml; [dreaming], [jev], [adapters] and [projects] use their defaults." };
     }
     // The parser's message can quote the file, so only the position is reported.
     const position = error instanceof TomlError ? ` (line ${String(error.line)}, column ${String(error.column)})` : "";
     return { name: "runtime_config", state: "warning",
-      detail: `config.toml cannot be read or parsed${position}; [dreaming], [jev] and [adapters] fall back to their defaults.` };
+      detail: `config.toml cannot be read or parsed${position}; [dreaming], [jev], [adapters] and [projects] fall back to their defaults.` };
   }
   const problems: string[] = [];
   const present: string[] = [];
@@ -193,9 +198,58 @@ async function inspectRuntimeConfig(runtimeRoot: string): Promise<DoctorCheck> {
       problems.push(`[${name}] is invalid (${parsed.error.issues.flatMap((issue) => describeSectionIssue(name, issue)).join("; ")}); ${effect}.`);
     }
   }
+  if (Object.hasOwn(document, "projects")) {
+    const parsedProjects = projectsConfigurationSchema.safeParse(document.projects);
+    if (parsedProjects.success && parsedProjects.data.container_roots.length > 0) {
+      const { roots: containers, rejected } = await resolveContainerRootsDetailed(parsedProjects.data);
+      if (rejected.length > 0) {
+        problems.push(`[projects].container_roots ignores ${String(rejected.length)} unsafe root(s) (catch-all or temporary directory).`);
+      }
+      if (containers.length > 0) {
+        const databasePath = join(runtimeRoot, "state", "memstore.sqlite");
+        const hasDatabase = await access(databasePath).then(() => true, () => false);
+        if (hasDatabase) {
+          const database = new DatabaseSync(databasePath, { readOnly: true });
+          try {
+            const home = homedir();
+            const registered = database.prepare("SELECT canonical_root FROM project_roots").all()
+              .map((row) => String(row.canonical_root))
+              .filter((root) => !isCatchAllRoot(root, home));
+            const conflicts = containers.filter((container) =>
+              registered.some((root) => container === root || container.startsWith(root.endsWith(sep) ? root : `${root}${sep}`))
+            );
+            if (conflicts.length > 0) {
+              problems.push(`[projects].container_roots has ${String(conflicts.length)} root(s) equal to or inside an existing registered Project root, which would split that Project.`);
+            }
+          } finally {
+            database.close();
+          }
+        }
+      }
+    }
+  }
   if (problems.length > 0) return { name: "runtime_config", state: "warning", detail: problems.join(" ") };
   return { name: "runtime_config", state: "ok",
-    detail: present.length === 0 ? "[dreaming], [jev] and [adapters] are absent and use their defaults." : `${present.join(", ")} valid; absent sections use their defaults.` };
+    detail: present.length === 0 ? "[dreaming], [jev], [adapters] and [projects] are absent and use their defaults." : `${present.join(", ")} valid; absent sections use their defaults.` };
+}
+
+async function inspectProjectRootDrift(database: DatabaseSync): Promise<DoctorCheck | null> {
+  const rows = database.prepare("SELECT canonical_root, root_kind FROM project_roots").all();
+  let drifted = 0;
+  for (const row of rows) {
+    const root = String(row.canonical_root);
+    if (temporaryRootPattern.test(root)) continue;
+    const exists = await stat(root).then((info) => info.isDirectory(), () => false);
+    if (!exists) continue;
+    const hasGit = await stat(join(root, ".git")).then(() => true, () => false);
+    if ((row.root_kind === "git") !== hasGit) drifted += 1;
+  }
+  if (drifted === 0) return null;
+  return {
+    name: "project_roots",
+    state: "info",
+    detail: `${String(drifted)} registered Project root(s) differ from their recorded git/non_git kind on disk; verification uses live disk state.`
+  };
 }
 
 async function inspectCatalogFiles(database: DatabaseSync, vaultRoot: string): Promise<DoctorCheck> {
@@ -455,6 +509,8 @@ export async function inspectDoctor(request: {
     });
     checks.push(modelRecoveryCheck(database, "memory_quality_items", "memory_quality", now));
     checks.push(modelRecoveryCheck(database, "memory_duplicate_clusters", "memory_duplicates", now));
+    const rootDrift = await inspectProjectRootDrift(database);
+    if (rootDrift !== null) checks.push(rootDrift);
     if (request.deep) checks.push(await inspectCatalogFiles(database, vaultRoot));
   } catch (error) {
     checks.push({

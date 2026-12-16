@@ -20,6 +20,7 @@ const CHECK_LABELS = {
   governance: "记忆治理",
   memory_quality: "记忆质量检查",
   memory_duplicates: "重复记忆检查",
+  project_roots: "项目目录类型",
   vault_catalog: "Vault 文件校验"
 };
 
@@ -61,7 +62,8 @@ const CONFIG_LABELS = {
   "adapters.excluded_roots": "不采集的目录",
   "adapters.hook_display": "Codex 里注入的显示方式",
   "adapters.claude_hook_display": "Claude Code 里注入的显示方式",
-  "adapters.antigravity_hook_display": "Antigravity 里注入的显示方式"
+  "adapters.antigravity_hook_display": "Antigravity 里注入的显示方式",
+  "projects.container_roots": "自动识别普通项目的父目录"
 };
 
 const TABLE_LABELS = {

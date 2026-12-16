@@ -7,6 +7,7 @@ import { z } from "zod";
 import { DatabaseSync } from "node:sqlite";
 
 import { openRuntimeDatabase } from "../runtime/database.js";
+import { containerChildOf, readProjectsConfiguration, resolveContainerRoots } from "./config.js";
 import { readSessionProjectRoute } from "./session-route.js";
 import {
   writeFileAtomically,
@@ -31,6 +32,8 @@ export interface ProjectResolutionRequest {
   readonly runtimeRoot: string;
   readonly busyTimeoutMilliseconds?: number;
   readonly signal?: AbortSignal;
+  /** Test-only hook: allow `[projects].container_roots` inside OS temporary directories. */
+  readonly allowTemporaryRoots?: boolean;
 }
 
 export interface SubmoduleProjectOverrideNotice {
@@ -72,6 +75,7 @@ export type ProjectResolution =
       readonly status: "unresolved";
       readonly reason: "unregistered_project";
       readonly root: string;
+      readonly candidate?: "git" | "container_child" | "plain";
       readonly globalMemoryAvailable: true;
     };
 
@@ -359,13 +363,21 @@ export async function inspectProject(
     }
   }
 
+  const containerRoots = await resolveContainerRoots(
+    await readProjectsConfiguration(request.runtimeRoot),
+    request.allowTemporaryRoots === true ? { allowTemporaryRoots: true } : {}
+  );
+  request.signal?.throwIfAborted();
+  const containerChild = containerChildOf(resolvedPath, containerRoots);
+
   const databasePath = await existingRuntimeDatabasePath(request.runtimeRoot);
   request.signal?.throwIfAborted();
   if (databasePath === undefined) {
     return {
       status: "unresolved",
       reason: "unregistered_project",
-      root: resolvedPath,
+      root: containerChild ?? resolvedPath,
+      candidate: containerChild !== undefined ? "container_child" : "plain",
       globalMemoryAvailable: true
     };
   }
@@ -417,6 +429,7 @@ export async function inspectProject(
         status: "unresolved",
         reason: "unregistered_project",
         root: git.repositoryRoot,
+        candidate: "git",
         globalMemoryAvailable: true
       };
     }
@@ -429,20 +442,33 @@ export async function inspectProject(
       typeof row.canonical_root === "string" &&
       (resolvedPath === row.canonical_root || resolvedPath.startsWith(`${row.canonical_root}${sep}`))
     );
-    if (registered !== undefined) {
+    const registeredRoot = typeof registered?.canonical_root === "string" ? registered.canonical_root : undefined;
+    // A container child acts as a virtual registered root; real registered roots win ties or deeper matches.
+    if (registered !== undefined && registeredRoot !== undefined &&
+        (containerChild === undefined || registeredRoot.length >= containerChild.length)) {
       return {
         status: "resolved",
         projectId: z.string().parse(registered.project_id),
         displayName: z.string().parse(registered.display_name),
         source: "registered_root",
-        root: z.string().parse(registered.canonical_root),
+        root: registeredRoot,
         notices: []
+      };
+    }
+    if (containerChild !== undefined) {
+      return {
+        status: "unresolved",
+        reason: "unregistered_project",
+        root: containerChild,
+        candidate: "container_child",
+        globalMemoryAvailable: true
       };
     }
     return {
       status: "unresolved",
       reason: "unregistered_project",
       root: resolvedPath,
+      candidate: "plain",
       globalMemoryAvailable: true
     };
   } finally {
@@ -590,7 +616,35 @@ export async function resolveProject(
 
       database.exec("BEGIN IMMEDIATE");
       try {
-        if (match === undefined) {
+        // Re-check inside the write lock so concurrent hooks for a brand-new repository
+        // reuse the first registrant instead of creating an orphan Project row, and a
+        // previously registered plain directory that gained `.git` keeps its Project ID.
+        const lockedMatch = match ?? database
+          .prepare(
+            `SELECT p.project_id, p.display_name, e.common_directory
+             FROM project_git_evidence e
+             JOIN projects p ON p.project_id = e.project_id
+             WHERE e.common_directory = ?
+                OR (? IS NOT NULL AND e.origin_identity = ? AND e.basename_key = ?)
+             ORDER BY CASE WHEN e.common_directory = ? THEN 0 ELSE 1 END,
+                      e.last_used_at DESC
+             LIMIT 1`
+          )
+          .get(
+            git.commonDirectory,
+            git.originIdentity ?? null,
+            git.originIdentity ?? null,
+            git.basenameKey,
+            git.commonDirectory
+          ) ?? database
+          .prepare(
+            `SELECT p.project_id, p.display_name
+             FROM project_roots r
+             JOIN projects p ON p.project_id = r.project_id
+             WHERE r.canonical_root = ?`
+          )
+          .get(git.repositoryRoot);
+        if (lockedMatch === undefined) {
           selectedProjectId = `msproj_${randomUUID()}`;
           selectedDisplayName = git.basenameKey;
           database
@@ -600,8 +654,8 @@ export async function resolveProject(
             )
             .run(selectedProjectId, selectedDisplayName, now, now);
         } else {
-          const matchedProjectId = match.project_id;
-          const matchedDisplayName = match.display_name;
+          const matchedProjectId = lockedMatch.project_id;
+          const matchedDisplayName = lockedMatch.display_name;
           if (
             typeof matchedProjectId !== "string" ||
             typeof matchedDisplayName !== "string"
@@ -645,7 +699,7 @@ export async function resolveProject(
             now,
             now
           );
-        if (match === undefined && sameBasename !== undefined) {
+        if (lockedMatch === undefined && sameBasename !== undefined) {
           const firstProjectId = sameBasename.project_id;
           const firstOriginIdentity = sameBasename.origin_identity;
           if (
@@ -686,6 +740,13 @@ export async function resolveProject(
       };
     }
 
+    const containerRoots = await resolveContainerRoots(
+      await readProjectsConfiguration(request.runtimeRoot),
+      request.allowTemporaryRoots === true ? { allowTemporaryRoots: true } : {}
+    );
+    request.signal?.throwIfAborted();
+    const containerChild = containerChildOf(resolvedPath, containerRoots);
+
     const roots = database
       .prepare(
         `SELECT r.canonical_root, p.project_id, p.display_name
@@ -701,13 +762,14 @@ export async function resolveProject(
         (resolvedPath === root || resolvedPath.startsWith(`${root}${sep}`))
       );
     });
+    const registeredRoot = typeof registered?.canonical_root === "string" ? registered.canonical_root : undefined;
 
-    if (registered !== undefined) {
-      const registeredRoot = registered.canonical_root;
+    // A container child acts as a virtual registered root; real registered roots win ties or deeper matches.
+    if (registered !== undefined && registeredRoot !== undefined &&
+        (containerChild === undefined || registeredRoot.length >= containerChild.length)) {
       const registeredProjectId = registered.project_id;
       const registeredDisplayName = registered.display_name;
       if (
-        typeof registeredRoot !== "string" ||
         typeof registeredProjectId !== "string" ||
         typeof registeredDisplayName !== "string"
       ) {
@@ -726,24 +788,43 @@ export async function resolveProject(
       };
     }
 
+    const targetRoot = containerChild ?? resolvedPath;
     const now = new Date().toISOString();
-    const generatedProjectId = `msproj_${randomUUID()}`;
-    const displayName = basename(resolvedPath);
+    let selectedProjectId = `msproj_${randomUUID()}`;
+    let displayName = basename(targetRoot) || targetRoot;
     database.exec("BEGIN IMMEDIATE");
     try {
-      database
+      // Re-check inside the write lock so concurrent hooks for the same new plain
+      // directory reuse the first registrant instead of colliding on canonical_root.
+      const existing = database
         .prepare(
-          `INSERT INTO projects(project_id, display_name, created_at, last_used_at)
-           VALUES (?, ?, ?, ?)`
+          `SELECT p.project_id, p.display_name
+           FROM project_roots r
+           JOIN projects p ON p.project_id = r.project_id
+           WHERE r.canonical_root = ?`
         )
-        .run(generatedProjectId, displayName, now, now);
-      database
-        .prepare(
-          `INSERT INTO project_roots(
-             canonical_root, project_id, root_kind, created_at, last_used_at
-           ) VALUES (?, ?, 'non_git', ?, ?)`
-        )
-        .run(resolvedPath, generatedProjectId, now, now);
+        .get(targetRoot);
+      if (existing !== undefined) {
+        selectedProjectId = z.string().parse(existing.project_id);
+        displayName = z.string().parse(existing.display_name);
+        database
+          .prepare("UPDATE projects SET last_used_at = ? WHERE project_id = ?")
+          .run(now, selectedProjectId);
+      } else {
+        database
+          .prepare(
+            `INSERT INTO projects(project_id, display_name, created_at, last_used_at)
+             VALUES (?, ?, ?, ?)`
+          )
+          .run(selectedProjectId, displayName, now, now);
+        database
+          .prepare(
+            `INSERT INTO project_roots(
+               canonical_root, project_id, root_kind, created_at, last_used_at
+             ) VALUES (?, ?, 'non_git', ?, ?)`
+          )
+          .run(targetRoot, selectedProjectId, now, now);
+      }
       database.exec("COMMIT");
     } catch (error) {
       database.exec("ROLLBACK");
@@ -752,10 +833,10 @@ export async function resolveProject(
 
     return {
       status: "resolved",
-      projectId: generatedProjectId,
+      projectId: selectedProjectId,
       displayName,
       source: "registered_root",
-      root: resolvedPath,
+      root: targetRoot,
       notices: []
     };
   } finally {

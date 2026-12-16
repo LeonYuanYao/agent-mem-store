@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 
 import {
@@ -338,16 +338,22 @@ async function isEligibleEvidence(request: {
       let roots: readonly Record<string, unknown>[];
       try {
         roots = database.prepare(
-          `SELECT canonical_root FROM project_roots
-           WHERE project_id = ? AND root_kind = 'non_git'`
+          `SELECT canonical_root, root_kind FROM project_roots
+           WHERE project_id = ?`
         ).all(evidence.projectId);
       } finally {
         database.close();
       }
-      const registeredRoots = await Promise.all(
-        roots.map((row) => realpath(resolve(z.string().parse(row.canonical_root))))
-      );
-      const belongsToRegisteredRoot = registeredRoots.some((root) => {
+      const eligibleRoots: string[] = [];
+      for (const row of roots) {
+        const canonical = await realpath(resolve(z.string().parse(row.canonical_root))).catch(() => undefined);
+        if (canonical === undefined) continue;
+        // Plain roots and previously Git roots whose `.git` was removed accept file evidence without a repo revision.
+        const isPlainOnDisk = row.root_kind === "non_git" ||
+          await stat(join(canonical, ".git")).then(() => false, () => true);
+        if (isPlainOnDisk) eligibleRoots.push(canonical);
+      }
+      const belongsToRegisteredRoot = eligibleRoots.some((root) => {
         const relativePath = relative(root, filePath);
         return !relativePath.startsWith("..") && !isAbsolute(relativePath);
       });

@@ -14,7 +14,7 @@ operations as the CLI and MCP; it owns no domain policy.
 
 - [server.ts](server.ts) — HTTP server: loopback only, request guard, static files, the vendor list, API dispatch.
 - [context.ts](context.ts) — per-process state: read-only database access, caches, lazy embedding model.
-- [store.ts](store.ts) — every catalogued Memory with its parsed canonical file (cached by mtime), Projects, injection counts.
+- [store.ts](store.ts) — every catalogued Memory with its parsed canonical file (cached by mtime), Projects (reflecting live disk `.git` status for existing roots, ADR-0209), injection counts.
 - [api/](api/) — one module per area, each exporting `routes`; [api/index.ts](api/index.ts) registers them.
 - [embedder.ts](embedder.ts) and [embedder-main.ts](embedder-main.ts) — semantic search embeds queries in a child
   process that starts on first use and exits after ten idle minutes: the model runtime keeps its native

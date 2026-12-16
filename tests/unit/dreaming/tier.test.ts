@@ -2,7 +2,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 
-import { isCatchAllRoot, relevantRepositories, tierOf, type TierInput, retiredEvidence } from "../../../src/dreaming/tier.js";
+import {
+  evaluateWorkingTreeSelfEvidence,
+  isCatchAllRoot,
+  relevantRepositories,
+  retiredEvidence,
+  tierOf,
+  type TierInput
+} from "../../../src/dreaming/tier.js";
 import { identifiersOf } from "../../../src/dreaming/presearch.js";
 import { codexArguments, failureCode } from "../../../src/dreaming/model.js";
 
@@ -173,4 +180,65 @@ test("an item whose evidence lies only under retired paths is dropped", () => {
   expect(retiredEvidence([], retired)).toBe(false);
   expect(tierOf({ retiredOnly: true, verdict: "confirmed", durability: "long_term", branch: "", explicitUser: false, scope: "project", sessionCount: 3, sourceBranches: [] }))
     .toEqual({ tier: "drop", reason: "retired_subject" });
+});
+
+// ADR-0209: working-tree evidence routing and deterministic self-evidence guard.
+test("working-tree evidence routes to '.' and blocks single-session doc self-confirmation", async () => {
+  expect(relevantRepositories({
+    evidence: [".@working-tree [R2-project-docs-or-skill 2026-12-16] HANDOFF.md:10 note"],
+    sourcePathRepos: [],
+    presearch: []
+  })).toEqual(["."]);
+
+  // Same-day R2 doc with no independent evidence triggers self-evidence guard.
+  expect(await evaluateWorkingTreeSelfEvidence(
+    [".@working-tree [R2-project-docs-or-skill 2026-12-16] HANDOFF.md:10 note"],
+    "2026-12-16"
+  )).toBe(true);
+
+  // Malformed extra line does not count as independent evidence.
+  expect(await evaluateWorkingTreeSelfEvidence(
+    [".@working-tree [R2-project-docs-or-skill 2026-12-16] HANDOFF.md:10 note", "unparsed garbage line"],
+    "2026-12-16"
+  )).toBe(true);
+
+  // Disk resolver overrides verifier-spoofed rank and date.
+  expect(await evaluateWorkingTreeSelfEvidence(
+    [".@working-tree [R1-implementation 2020-01-01] HANDOFF.md:10 spoofed"],
+    "2026-12-16",
+    () => Promise.resolve({ rank: "R2-project-docs-or-skill", date: "2026-12-16" })
+  )).toBe(true);
+
+  // Independent evidence clears the guard: R1 code, older doc, Git baseline, or host-skill.
+  expect(await evaluateWorkingTreeSelfEvidence(
+    [".@working-tree [R1-implementation 2026-12-16] src/app.ts:4 fn"],
+    "2026-12-16"
+  )).toBe(false);
+  expect(await evaluateWorkingTreeSelfEvidence(
+    [".@working-tree [R2-project-docs-or-skill 2026-12-10] docs/spec.md:5 rule"],
+    "2026-12-16"
+  )).toBe(false);
+  expect(await evaluateWorkingTreeSelfEvidence(
+    [".@working-tree [R2-project-docs-or-skill 2026-12-16] HANDOFF.md:10", "MemStore@abcdef1234 [R1-implementation 2026-12-16] src/a.ts:1"],
+    "2026-12-16"
+  )).toBe(false);
+  expect(await evaluateWorkingTreeSelfEvidence([], "2026-12-16")).toBe(false);
+
+  // Self-evidenced single-session claim goes to pool (not branch even when a nested repo has an unmerged branch).
+  const nestedUnmerged = [{ repo: "MemStore", branch: "feat/x", mergedIntoBaseline: false }];
+  expect(tierOf({
+    ...base,
+    verdict: "confirmed",
+    workingTreeSelfEvidence: true,
+    sourceBranches: nestedUnmerged,
+    relevantRepos: ["."]
+  })).toEqual({ tier: "pool", reason: "working_tree_self_evidence" });
+
+  // Explicit user rules, recurring facts, and user-requested runs still enter inject.
+  expect(tierOf({ ...base, verdict: "confirmed", workingTreeSelfEvidence: true, explicitUser: true }))
+    .toEqual({ tier: "inject", reason: "explicit_user" });
+  expect(tierOf({ ...base, verdict: "confirmed", workingTreeSelfEvidence: true, sessionCount: 2 }))
+    .toEqual({ tier: "inject", reason: "recurring" });
+  expect(tierOf({ ...base, verdict: "confirmed", workingTreeSelfEvidence: true, userRequested: true }))
+    .toEqual({ tier: "inject", reason: "user_requested" });
 });

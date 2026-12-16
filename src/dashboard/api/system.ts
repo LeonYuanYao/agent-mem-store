@@ -12,6 +12,7 @@ import { adapterDisplaySchema } from "../../configuration/hook-display.js";
 import { jevConfigurationSchema } from "../../configuration/jev.js";
 import { classifyLocalSensitivity } from "../../contracts/sensitivity.js";
 import { defaultDreamingConfiguration } from "../../dreaming/config.js";
+import { defaultProjectsConfiguration } from "../../projects/config.js";
 import { inspectDoctor } from "../../operations/maintenance.js";
 import { inspectStatus } from "../../operations/status.js";
 import { foregroundRetrievalSocketPath } from "../../retrieval/foreground-protocol.js";
@@ -136,6 +137,11 @@ const configAllowlist: readonly { readonly section: string; readonly keys: reado
       "exec_sessions_enabled", "excluded_roots", "hook_display", "claude_hook_display", "antigravity_hook_display"
     ],
     defaults: adapterDisplaySchema.parse({})
+  },
+  {
+    section: "projects",
+    keys: ["container_roots"],
+    defaults: defaultProjectsConfiguration
   }
 ];
 

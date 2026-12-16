@@ -9,11 +9,12 @@ Resolves directories into memory scopes, handles explicit project markers and tr
 ## Start here
 
 - [index.ts](index.ts)
+- [config.ts](config.ts)
 - [session-route.ts](session-route.ts)
 
 ## Flow and collaborators
 
-resolveProject performs discovery; inspectProject reports identity; configureProjectMarker handles explicit configuration. A non-Git directory below an enclosing registered root (such as the home directory) gets its own Project only through `memstore project register` (ADR-0171). Session routes override routing for a migrated thread.
+resolveProject performs discovery; inspectProject reports identity (read-only); configureProjectMarker handles explicit configuration. `[projects].container_roots` in machine-local `config.toml` ([config.ts](config.ts), ADR-0209) lists parent directories whose direct non-hidden non-Git child directories act as virtual registered roots above an enclosing catch-all root (real registered roots win ties or deeper paths; Git repositories always take precedence). Unresolved lookups from `inspectProject` distinguish `candidate: "git" | "container_child" | "plain"`. A non-Git directory below an enclosing registered root, or an unregistered container child, can also be pre-registered with `memstore project register` (ADR-0171, ADR-0209). Running `git init` inside an already-registered plain directory preserves its existing `project_id`, and both Git and non-Git registration paths re-check inside `BEGIN IMMEDIATE` to prevent concurrent hook races. Session routes override routing for a migrated thread.
 
 `inspectProject` and `resolveProject` accept an optional AbortSignal. Cancellation kills
 the current Git child and propagates rather than being interpreted as a non-Git
@@ -38,7 +39,7 @@ Preserve distinctions between Git identity, non-Git registered roots and explici
 Run from the repository root:
 
 ```sh
-pnpm exec vitest run tests/integration/projects/project-resolution.test.ts tests/contract/session-project-migration.test.ts
+pnpm exec vitest run tests/integration/projects/project-resolution.test.ts tests/integration/projects/container-roots.test.ts tests/contract/session-project-migration.test.ts
 ```
 
 Check these test scenarios before changing behavior.

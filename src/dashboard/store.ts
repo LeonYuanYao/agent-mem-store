@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
+import { join } from "node:path";
 
 import { z } from "zod";
 
@@ -117,8 +119,13 @@ export class MemoryStore {
         "SELECT canonical_root, project_id, root_kind, last_used_at FROM project_roots ORDER BY last_used_at DESC"
       ).all()) {
         const projectId = String(row.project_id);
+        const rootPath = String(row.canonical_root);
+        // Reflect live disk reality for existing directories; preserve recorded kind for absent/fixture paths.
+        const liveKind = existsSync(rootPath)
+          ? (existsSync(join(rootPath, ".git")) ? "git" : "non_git")
+          : String(row.root_kind);
         const list = roots.get(projectId) ?? [];
-        list.push({ path: String(row.canonical_root), kind: String(row.root_kind), lastUsedAt: String(row.last_used_at) });
+        list.push({ path: rootPath, kind: liveKind, lastUsedAt: String(row.last_used_at) });
         roots.set(projectId, list);
       }
       const projects = new Map<string, ProjectRecord>();

@@ -6,6 +6,7 @@ import { Temporal } from "@js-temporal/polyfill";
 
 import { writeFileAtomically } from "../contracts/atomic-file.js";
 import { openRuntimeDatabase } from "../runtime/database.js";
+import { sanitizeEvidenceLine } from "./directory-evidence.js";
 import { temporaryRootPattern } from "./repo-map.js";
 
 /**
@@ -39,6 +40,7 @@ const reasonLabels: Record<string, string> = {
   catch_all_project: "主目录兜底项目只保留全局知识",
   user_requested: "按你的要求提炼并通过验证",
   user_task_instruction: "用户对当次任务的要求，只进可搜索池",
+  working_tree_self_evidence: "仅靠会话当日或更晚的普通目录文档自证，只进可搜索池",
   low_value_code_detail: "长期价值低：模块内部的实现细节",
   low_value_narrow: "长期价值低：适用面窄或信息量小",
   low_value_redundant: "长期价值低：与同一会话保留的条目重复",
@@ -231,7 +233,7 @@ export async function writeDreamReport(request: {
     "",
     `- Project: ${project.label} (\`${request.projectId}\`)`,
     ...(requested === undefined ? [] : [`- 来源：按你的要求提炼（\`memstore remember extract --from ${requested.selector ?? "?"}\`，范围 ${requested.scope ?? "project"}）；验证通过的知识直接进注入层`]),
-    `- Run: \`${request.runId}\` · mode: ${String(run?.mode ?? "shadow")}（影子模式不写正式记忆、不改变注入）· 跨项目汇总见 [[${basename(overviewFileName, ".md")}]]`,
+    `- Run: \`${request.runId}\` · mode: ${String(run?.mode ?? "shadow")}${String(run?.mode ?? "shadow") === "shadow" ? "（影子模式不写正式记忆、不改变注入）" : ""} · 跨项目汇总见 [[${basename(overviewFileName, ".md")}]]`,
     `- Sessions: ${String(stats.sessions ?? 0)} · chunks: ${String(stats.chunks ?? 0)} · candidates: ${String(stats.candidates ?? 0)} · items: ${String(items.length)}` +
       ` (global: ${String(items.filter((item) => item.scope === "global").length)})`,
     `- Model calls: extract ${String(stats.extract_calls ?? 0)}, merge ${String(stats.merge_calls ?? 0)}, verify ${String(stats.verify_calls ?? 0)}, defense ${String(stats.defense_calls ?? 0)}` +
@@ -269,8 +271,8 @@ export async function writeDreamReport(request: {
         lines.push(missing.length === 0 ? `  - 已写在：${escapeLine(verdict.documented_at ?? "")}`
           : `  - 已写在：${escapeLine(verdict.documented_at ?? "")}，但 ${missing.join("、")} 不加载它，照常处理`);
       }
-      for (const evidence of (verdict.evidence ?? []).slice(0, 2)) lines.push(`  - 证据：${escapeLine(evidence).slice(0, 240)}`);
-      if (tier === "review" || tier === "branch") lines.push(`  - 理由：${escapeLine(defense?.reason ?? verdict.reason ?? "").slice(0, 240)}`);
+      for (const evidence of (verdict.evidence ?? []).slice(0, 2)) lines.push(`  - 证据：${escapeLine(sanitizeEvidenceLine(evidence)).slice(0, 240)}`);
+      if (tier === "review" || tier === "branch") lines.push(`  - 理由：${escapeLine(sanitizeEvidenceLine(defense?.reason ?? verdict.reason ?? "")).slice(0, 240)}`);
       if (tier === "suggest") lines.push(suggestionStateLine(request.database, item));
     }
     lines.push("");

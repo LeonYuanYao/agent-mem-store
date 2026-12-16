@@ -42,11 +42,15 @@ the ordinary Worker completes the operation. Exhausting the two recovery attempt
 still requires explicit handling; a healthy model alone cannot clear that warning.
 
 Doctor's `runtime_config` check reads `<runtime>/config.toml` and validates
-`[dreaming]`, `[jev]` and `[adapters]` with the schemas their readers use; `[adapters]`
-is checked strictly, so an unknown key is reported although its reader ignores it. An
-invalid section is a warning naming each offending key path and the validation message,
-never the value; valid or absent sections are ok. A file that does not parse is a
-warning with only the line and column. The check reads files only and runs in quick
+`[dreaming]`, `[jev]`, `[adapters]` and `[projects]` with the schemas their readers use; `[adapters]`
+is checked strictly, so an unknown key is reported although its reader ignores it. It also warns if
+`[projects].container_roots` lists unsafe catch-all/temporary paths or roots at/inside an existing
+registered Project root (ADR-0209). An invalid section is a warning naming each offending key path
+and the validation message, never the value; valid or absent sections are ok. A file that does not
+parse is a warning with only the line and column. When registered roots differ on disk from their
+recorded `git`/`non_git` `root_kind`, doctor emits an informational `project_roots` check. `projectRegister`
+also accepts unregistered `container_child` roots, and `projectRelinkRoot` allows moving a de-gitted
+root when the new path has no `.git` marker. The config check reads files only and runs in quick
 doctor too.
 
 Deep doctor checks managed installations from the host side: `managed_worker`

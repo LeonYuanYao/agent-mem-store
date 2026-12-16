@@ -128,8 +128,9 @@ describe("system API", () => {
     expect(config).toMatchObject({ present: true, error: null });
     const keys = config.entries.map((entry) => `${entry.section}.${entry.key}`);
     expect(keys.some((key) => /proxy|api_key|token|secret|codex_home|host_instruction_files/u.test(key))).toBe(false);
-    expect(new Set(config.entries.map((entry) => entry.section))).toEqual(new Set(["dreaming", "jev", "adapters"]));
+    expect(new Set(config.entries.map((entry) => entry.section))).toEqual(new Set(["dreaming", "jev", "adapters", "projects"]));
     const entry = (key: string) => config.entries.find((item) => `${item.section}.${item.key}` === key);
+    expect(entry("projects.container_roots")).toMatchObject({ value: [], source: "default" });
     expect(entry("jev.enabled")).toEqual({ section: "jev", key: "enabled", value: true, source: "file" });
     expect(entry("jev.threshold")).toMatchObject({ value: 0.6, source: "file" });
     expect(entry("jev.timeout_ms")).toMatchObject({ value: 900, source: "file" });

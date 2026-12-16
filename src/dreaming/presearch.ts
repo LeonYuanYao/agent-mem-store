@@ -53,6 +53,11 @@ export async function presearch(
     const baseline: string[] = [];
     const ownerBranches: string[] = [];
     for (const repo of map.repos) {
+      if (repo.kind === "directory") {
+        const count = await reader.countDirectoryMatches(repo, identifier);
+        if (count > 0) baseline.push(`${repo.path}:${String(count)} files`);
+        continue;
+      }
       if (repo.sha === null) continue;
       const hits = await git(repo.directory, ["grep", "-l", "-F", "-I", "-e", identifier, repo.sha]);
       if (hits.code === 0) baseline.push(`${repo.path}:${String(hits.stdout.split("\n").filter(Boolean).length)} files`);

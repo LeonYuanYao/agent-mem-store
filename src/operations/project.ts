@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, realpath, rename } from "node:fs/promises";
+import { access, realpath, rename, stat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -182,21 +182,33 @@ export async function projectUnlink(request: {
 
 /**
  * Registers a non-Git directory as the root of a new Project when it currently
- * falls under an enclosing registered root, typically the catch-all home
- * directory. Descendants resolve to it by the deepest registered root (ADR-0171).
+ * falls under an enclosing registered root (typically the catch-all home
+ * directory) or is an unregistered direct child of `[projects].container_roots`
+ * (ADR-0171, amended by ADR-0209). Descendants resolve to it by the deepest
+ * registered root.
  */
 export async function projectRegister(request: {
   readonly runtimeRoot: string;
   readonly path: string;
   readonly name?: string;
   readonly preview: boolean;
+  readonly allowTemporaryRoots?: boolean;
 }) {
   const root = await realpath(resolve(request.path));
-  const before = await inspectProject({ path: root, runtimeRoot: request.runtimeRoot });
-  if (before.status !== "resolved" || before.source !== "registered_root" || before.root === root) {
+  const databasePath = await runtimeDatabasePath(request.runtimeRoot);
+  if (databasePath === undefined) throw new MemStoreCommandError("registry_unavailable", "Project Registry is unavailable.");
+  const before = await inspectProject({
+    path: root,
+    runtimeRoot: request.runtimeRoot,
+    ...(request.allowTemporaryRoots === true ? { allowTemporaryRoots: true } : {})
+  });
+  const belowRegisteredRoot = before.status === "resolved" && before.source === "registered_root" && before.root !== root;
+  const unregisteredContainerChild = before.status === "unresolved" && before.reason === "unregistered_project" &&
+    before.candidate === "container_child";
+  if (!belowRegisteredRoot && !unregisteredContainerChild) {
     throw new MemStoreCommandError(
       "register_not_applicable",
-      "Only a non-Git directory below another registered root can be registered as its own Project."
+      "Only a non-Git directory below another registered root (or an unregistered container child) can be registered as its own Project."
     );
   }
   const displayName = request.name === undefined
@@ -205,8 +217,6 @@ export async function projectRegister(request: {
   if (request.preview) {
     return { dry_run: true, old_resolution: before, would_register: { root, display_name: displayName } };
   }
-  const databasePath = await runtimeDatabasePath(request.runtimeRoot);
-  if (databasePath === undefined) throw new MemStoreCommandError("registry_unavailable", "Project Registry is unavailable.");
   const projectId = `msproj_${randomUUID()}`;
   const now = new Date().toISOString();
   const database = new DatabaseSync(databasePath);
@@ -251,7 +261,9 @@ export async function projectRelinkRoot(request: {
     const row = database.prepare(
       "SELECT project_id, root_kind FROM project_roots WHERE canonical_root = ?"
     ).get(from);
-    if (row === undefined || row.root_kind !== "non_git") {
+    const targetHasGit = await stat(join(to, ".git")).then(() => true, () => false);
+    const relinkable = row !== undefined && (row.root_kind === "non_git" || (row.root_kind === "git" && !targetHasGit));
+    if (!relinkable) {
       throw new MemStoreCommandError("non_git_root_not_found", "The old path is not a registered non-Git root.");
     }
     const result = {
@@ -261,7 +273,7 @@ export async function projectRelinkRoot(request: {
     };
     if (request.preview) return { dry_run: true, would_change: result };
     database.prepare(
-      "UPDATE project_roots SET canonical_root = ?, last_used_at = ? WHERE canonical_root = ?"
+      "UPDATE project_roots SET canonical_root = ?, root_kind = 'non_git', last_used_at = ? WHERE canonical_root = ?"
     ).run(to, new Date().toISOString(), from);
     return { dry_run: false, changed: result };
   } finally {

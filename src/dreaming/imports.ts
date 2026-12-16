@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, resolve } from "node:path";
 
+import { readDirectoryFileLines, resolveDirectoryTarget, walkDirectoryFiles } from "./directory-evidence.js";
 import { git } from "./git.js";
 
 /**
@@ -77,6 +78,38 @@ export async function repositoryImports(directory: string, sha: string): Promise
         seen.add(path);
         found.push(path);
         next.push(path);
+      }
+    }
+    level = next;
+  }
+  return found;
+}
+
+/**
+ * Plain-directory files imported by `CLAUDE.md` / `CLAUDE.local.md` files with
+ * `@path`, transitively, as paths inside `directory` (ADR-0209). Imports that
+ * escape the directory, cross into a nested Git repo, or hit excluded/secret
+ * files are not followed.
+ */
+export async function directoryImports(directory: string, walkedFiles?: readonly string[]): Promise<string[]> {
+  const files = walkedFiles ?? (await walkDirectoryFiles(directory)).files;
+  let level = files.filter((file) => followsImports(file));
+  const seen = new Set(level);
+  const found: string[] = [];
+  for (let depth = 0; depth < importDepth && level.length > 0; depth += 1) {
+    const next: string[] = [];
+    for (const file of level) {
+      const read = await readDirectoryFileLines(directory, file);
+      if (!read.ok) continue;
+      for (const target of importTargets(read.lines.join("\n"))) {
+        if (target.startsWith("~/") || isAbsolute(target)) continue;
+        const candidate = posix.normalize(posix.join(posix.dirname(file), target));
+        if (candidate.startsWith("../") || candidate === ".." || seen.has(candidate)) continue;
+        const resolved = await resolveDirectoryTarget(directory, candidate, "file");
+        if (!resolved.ok) continue;
+        seen.add(candidate);
+        found.push(candidate);
+        next.push(candidate);
       }
     }
     level = next;

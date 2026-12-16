@@ -8,6 +8,7 @@ import { openRuntimeDatabase, openRuntimeDatabaseReadOnly } from "../runtime/dat
 import { skippedProjects, type DreamingConfiguration } from "./config.js";
 import { DreamModelError, transientModelErrors, type DreamModel } from "./model.js";
 import { projectDisplay } from "./report.js";
+import { catchAllProjectIds, sessionHomeParams, sessionHomeSql } from "./session-home.js";
 import { readSessionStream } from "./stream.js";
 
 /**
@@ -66,8 +67,15 @@ export async function runNextRecentWorkStep(request: {
   try {
     database.prepare("DELETE FROM recent_work_notes WHERE through_event_at < ?").run(oldest);
     await pruneRecentWorkMarkers(request.runtimeRoot, now - request.configuration.recent_work_days * 86_400_000);
-    // Sessions of Projects under `skip_roots` get no note (ADR-0172).
-    const skipped = JSON.stringify([...await skippedProjects(database, request.configuration)]);
+    // Sessions of Projects under `skip_roots` (ADR-0172), and catch-all Projects when disabled (ADR-0209), get no note.
+    const [skippedSet, homeParams] = await Promise.all([
+      skippedProjects(database, request.configuration),
+      sessionHomeParams(database, request.runtimeRoot)
+    ]);
+    if (!request.configuration.catch_all_projects) {
+      for (const projectId of homeParams.catchAllSet) skippedSet.add(projectId);
+    }
+    const skipped = JSON.stringify([...skippedSet]);
     // The most recently active idle Session whose work has moved on since its note.
     // Only the latest notes of a Project are injected, so a Session with that many newer notes in its Project is skipped.
     const session = database.prepare(
@@ -75,20 +83,19 @@ export async function runNextRecentWorkStep(request: {
          SELECT session_id, max(created_at) AS last_at, max(agent) AS agent, sum(event_kind = 'UserPromptSubmit') AS prompts
          FROM capture_events WHERE created_at >= ? GROUP BY session_id
        ), located AS (
-         SELECT activity.*, (SELECT project_id FROM capture_events WHERE session_id = activity.session_id AND project_id IS NOT NULL
-           ORDER BY created_at LIMIT 1) AS project_id
+         SELECT activity.*, ${sessionHomeSql("activity.session_id")} AS project_id
          FROM activity WHERE prompts > 0 AND last_at <= ?
        )
        SELECT located.session_id, located.last_at, located.agent, located.project_id, note.summary AS previous
        FROM located LEFT JOIN recent_work_notes AS note ON note.session_id = located.session_id
-       WHERE (note.session_id IS NULL OR note.last_error_code IS NOT NULL
+       WHERE (note.session_id IS NULL OR note.last_error_code IS NOT NULL OR note.project_id != located.project_id
               OR (note.through_event_at < located.last_at AND note.updated_at <= ?))
          AND (note.next_attempt_at IS NULL OR note.next_attempt_at <= ?)
          AND (located.project_id IS NULL OR located.project_id NOT IN (SELECT value FROM json_each(?)))
          AND (SELECT count(*) FROM recent_work_notes AS newer WHERE newer.project_id = located.project_id
               AND newer.summary != '' AND newer.through_event_at > located.last_at) < ?
        ORDER BY located.last_at DESC LIMIT 1`
-    ).get(oldest, idleBefore, refreshBefore, request.now, skipped, notesInjected);
+    ).get(oldest, homeParams.routesJson, homeParams.catchAllJson, idleBefore, refreshBefore, request.now, skipped, notesInjected);
     if (session === undefined || typeof session.project_id !== "string") return { state: "idle" };
     const projectId = session.project_id;
     const sessionId = String(session.session_id);
@@ -99,7 +106,8 @@ export async function runNextRecentWorkStep(request: {
     const upsert = (summary: string, tokens: number, error?: { code: string; retryAt: string }) => database.prepare(
       `INSERT INTO recent_work_notes(session_id, project_id, agent, summary, through_event_at, tokens, next_attempt_at, last_error_code, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(session_id) DO UPDATE SET summary = CASE WHEN excluded.last_error_code IS NULL THEN excluded.summary ELSE summary END,
+       ON CONFLICT(session_id) DO UPDATE SET project_id = excluded.project_id,
+         summary = CASE WHEN excluded.last_error_code IS NULL THEN excluded.summary ELSE summary END,
          through_event_at = CASE WHEN excluded.last_error_code IS NULL THEN excluded.through_event_at ELSE through_event_at END,
          tokens = tokens + excluded.tokens, next_attempt_at = excluded.next_attempt_at,
          last_error_code = excluded.last_error_code, updated_at = excluded.updated_at`
@@ -164,8 +172,9 @@ async function queryRecentWorkCandidates(request: {
   const oldest = new Date(Date.parse(request.now) - request.configuration.recent_work_days * 86_400_000).toISOString();
   const database = await openRuntimeDatabaseReadOnly(request.runtimeRoot);
   try {
-    // A Project under `skip_roots` gets no notes, including ones written before it was skipped (ADR-0172).
+    // A Project under `skip_roots` (ADR-0172), or a catch-all Project when disabled (ADR-0209), gets no notes.
     if ((await skippedProjects(database, request.configuration)).has(request.projectId)) return [];
+    if (!request.configuration.catch_all_projects && catchAllProjectIds(database).includes(request.projectId)) return [];
     return database.prepare(
       `SELECT session_id, agent, through_event_at, summary FROM recent_work_notes
        WHERE project_id = ? AND session_id != ? AND summary != '' AND through_event_at >= ?

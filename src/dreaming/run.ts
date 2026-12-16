@@ -14,16 +14,17 @@ import { cloneOf, sessionSourceBranches, type SourceBranch } from "./branches.js
 import { resolveSkipRoots, skippedRoots, type DreamingConfiguration } from "./config.js";
 import { DreamModelError, transientModelErrors, type Appraisal, type DreamModel, type Verdict } from "./model.js";
 import { activeAgents, documentedFor, guidanceContext } from "./coverage.js";
-import { EvidenceReader } from "./msverify.js";
+import { resolveDirectoryTarget } from "./directory-evidence.js";
+import { EvidenceReader, sourceRank } from "./msverify.js";
 import { presearch, renderPresearch } from "./presearch.js";
-import { buildRepoMap, repoMapSchema, temporaryRootPattern, type RepoMap } from "./repo-map.js";
+import { buildRepoMap, isReadableRepo, repoMapSchema, routePath, temporaryRootPattern, type RepoMap } from "./repo-map.js";
 import { dreamsDirectoryName, overviewFileName, writeDreamOverview, writeDreamReport } from "./report.js";
 import { readSessionStream, userWordsFor } from "./stream.js";
 import { applyBatch, applyBatchSize, loadApplyItems, statementKey, type ApplyItem, type ApplyOutcome } from "./apply.js";
 import { applyMemoryLifecycleChange } from "../operations/memory-lifecycle.js";
 import { autoAcceptMergeSuggestions } from "../operations/memory-merge.js";
-import { isCatchAllRoot, relevantRepositories, tierOf, retiredEvidence } from "./tier.js";
-import { routePath } from "./repo-map.js";
+import { evaluateWorkingTreeSelfEvidence, isCatchAllRoot, relevantRepositories, tierOf, retiredEvidence } from "./tier.js";
+import { sessionHomeParams, sessionHomeSql, type SessionHomeParams } from "./session-home.js";
 
 // A failing run waits 5, 10, 20, 40, then at most 60 minutes between attempts, so
 // an outage of hours costs a few dozen cheap attempts rather than every chunk.
@@ -91,17 +92,15 @@ export async function projectRoots(
   database: DatabaseSync,
   projectId: string,
   allowTemporaryRoots = false
-): Promise<{ roots: string[]; kind: string }> {
-  const rows = database.prepare("SELECT canonical_root, root_kind FROM project_roots WHERE project_id = ?").all(projectId);
+): Promise<{ roots: string[] }> {
+  const rows = database.prepare("SELECT canonical_root FROM project_roots WHERE project_id = ?").all(projectId);
   const roots: string[] = [];
-  let kind = "non_git";
   for (const row of rows) {
     const root = String(row.canonical_root);
     if ((!allowTemporaryRoots && temporaryRootPattern.test(root)) || !(await exists(root))) continue;
     roots.push(root);
-    if (row.root_kind === "git") kind = "git";
   }
-  return { roots, kind };
+  return { roots };
 }
 
 interface EligibleSession {
@@ -113,18 +112,21 @@ interface EligibleSession {
 }
 
 /**
- * Sessions of this Project with activity to dream about. A Session belongs to the
- * Project its first event resolved to: Claude Code reports the shell's current
- * directory, so a `cd` into a nested repository would otherwise split one Session
- * across Projects. A Session dreamed about before is eligible again once its newer
- * events have gone quiet, and only those are read; it is never re-claimed while
- * its previous run is still open.
+ * Sessions of this Project with activity to dream about. Home Project is decided
+ * by `sessionHomeSql` (ADR-0209): explicit session route first, then first
+ * non-catch-all `project_id` (so a Session started before its non-Git Project was
+ * registered still belongs to that Project, while a `cd` into a nested repository
+ * stays with the starting Project), falling back to the first `project_id`. A
+ * Session dreamed about before is eligible again once its newer events have gone
+ * quiet, and only those are read; it is never re-claimed while its previous run
+ * is still open.
  */
 function eligibleSessions(
   database: DatabaseSync,
   projectId: string,
   now: string,
-  configuration: DreamingConfiguration
+  configuration: DreamingConfiguration,
+  homeParams: SessionHomeParams
 ): EligibleSession[] {
   const lookback = new Date(Date.parse(now) - configuration.lookback_days * 86_400_000).toISOString();
   const inactiveBefore = new Date(Date.parse(now) - configuration.inactivity_minutes * 60_000).toISOString();
@@ -132,9 +134,7 @@ function eligibleSessions(
     `WITH recent AS (
        SELECT DISTINCT session_id FROM capture_events WHERE session_id IS NOT NULL AND created_at >= ?
      ), home AS (
-       SELECT session_id, (SELECT e.project_id FROM capture_events e
-                           WHERE e.session_id = recent.session_id AND e.project_id IS NOT NULL
-                           ORDER BY e.created_at, e.event_id LIMIT 1) AS project_id
+       SELECT session_id, ${sessionHomeSql("recent.session_id")} AS project_id
        FROM recent
      ), pending AS (
        SELECT h.session_id, d.last_event_at AS after
@@ -148,7 +148,7 @@ function eligibleSessions(
      GROUP BY p.session_id
      HAVING last_at >= ? AND (ended_at = last_at OR last_at <= ?)
      ORDER BY last_at ASC LIMIT ?`
-  ).all(lookback, projectId, lookback, inactiveBefore, configuration.max_sessions_per_run)
+  ).all(lookback, homeParams.routesJson, homeParams.catchAllJson, projectId, lookback, inactiveBefore, configuration.max_sessions_per_run)
     .map((row) => ({
       session_id: String(row.session_id),
       after: typeof row.after === "string" ? row.after : undefined,
@@ -172,10 +172,16 @@ export async function scheduleDueDreams(request: {
   const database = await openRuntimeDatabase(request.runtimeRoot);
   const created: string[] = [];
   try {
+    const lookback = new Date(Date.parse(request.now) - request.configuration.lookback_days * 86_400_000).toISOString();
+    const homeParams = await sessionHomeParams(database, request.runtimeRoot);
     const projects = database.prepare(
-      `SELECT DISTINCT project_id FROM capture_events
-       WHERE project_id IS NOT NULL AND created_at >= ?`
-    ).all(new Date(Date.parse(request.now) - request.configuration.lookback_days * 86_400_000).toISOString());
+      `WITH recent AS (
+         SELECT DISTINCT session_id FROM capture_events WHERE session_id IS NOT NULL AND created_at >= ?
+       ), home AS (
+         SELECT ${sessionHomeSql("recent.session_id")} AS project_id FROM recent
+       )
+       SELECT DISTINCT project_id FROM home WHERE project_id IS NOT NULL`
+    ).all(lookback, homeParams.routesJson, homeParams.catchAllJson);
     for (const row of projects) {
       const projectId = String(row.project_id);
       const already = database.prepare("SELECT 1 FROM dream_runs WHERE project_id = ? AND scheduled_for = ?").get(projectId, scheduledFor);
@@ -184,7 +190,7 @@ export async function scheduleDueDreams(request: {
       if (roots.length === 0) continue;
       if (!request.configuration.catch_all_projects && roots.every((root) => isCatchAllRoot(root, homedir()))) continue;
       if (skippedRoots(roots, skipRoots)) continue;
-      if (eligibleSessions(database, projectId, request.now, request.configuration).length === 0) continue;
+      if (eligibleSessions(database, projectId, request.now, request.configuration, homeParams).length === 0) continue;
       created.push(createRun(database, projectId, scheduledFor, request.now, request.configuration.mode));
     }
   } finally {
@@ -229,10 +235,15 @@ export async function startRequestedDreamRun(request: {
 }
 
 /** Manual trigger used by `memstore dream run`; ignores the schedule but not eligibility. */
-export async function startDreamRun(request: { readonly runtimeRoot: string; readonly projectId: string; readonly now: string }): Promise<string> {
+export async function startDreamRun(request: {
+  readonly runtimeRoot: string;
+  readonly projectId: string;
+  readonly now: string;
+  readonly mode?: "shadow" | "apply";
+}): Promise<string> {
   const database = await openRuntimeDatabase(request.runtimeRoot);
   try {
-    return createRun(database, request.projectId, `manual:${request.now}`, request.now);
+    return createRun(database, request.projectId, `manual:${request.now}`, request.now, request.mode ?? "shadow");
   } finally {
     database.close();
   }
@@ -480,15 +491,26 @@ async function stepRun(
   const { configuration, now, runtimeRoot } = request;
   switch (run.stage) {
     case "select": {
-      const { roots, kind } = await projectRoots(database, run.projectId, request.allowTemporaryRoots);
-      const sessions = run.request === undefined ? eligibleSessions(database, run.projectId, run.windowEnd, configuration) : [];
+      const { roots } = await projectRoots(database, run.projectId, request.allowTemporaryRoots);
+      const homeParams = run.request === undefined ? await sessionHomeParams(database, runtimeRoot) : undefined;
+      const sessions = run.request === undefined && homeParams !== undefined
+        ? eligibleSessions(database, run.projectId, run.windowEnd, configuration, homeParams) : [];
       await mkdir(runDirectory(runtimeRoot, run.runId), { recursive: true, mode: 0o700 });
-      const map = kind === "git" && roots.length > 0 ? await buildRepoMap(roots, now,
-        [...configuration.host_skill_roots, ...configuration.host_instruction_files].map(expandHome)) : undefined;
+      const map = roots.length > 0 ? await buildRepoMap(
+        roots,
+        now,
+        [...configuration.host_skill_roots, ...configuration.host_instruction_files].map(expandHome),
+        {
+          vaultRoot: request.vaultRoot,
+          runtimeRoot,
+          ...(request.allowTemporaryRoots === true ? { allowTemporaryRoots: true } : {})
+        }
+      ) : undefined;
       if (map !== undefined) {
         await writeFile(join(runDirectory(runtimeRoot, run.runId), "repomap.json"), json(map), { mode: 0o600 });
         await writeToolWrapper(runtimeRoot, run.runId);
       }
+      const directoryRepos = map?.repos.filter((repo) => repo.kind === "directory").length ?? 0;
       let chunks = 0;
       if (run.request !== undefined) {
         // The requested events form one pseudo-Session of this run; nightly claims of real Sessions are untouched.
@@ -502,7 +524,7 @@ async function stepRun(
           database.prepare("INSERT INTO dream_chunks(run_id, session_id, chunk_index, state) VALUES (?, ?, ?, 'pending')").run(run.runId, sessionId, index + 1);
           chunks += 1;
         }
-        advance(database, run, chunks === 0 ? "report" : "extract", now, { sessions: 1, chunks, repositories: map?.repos.length ?? 0 });
+        advance(database, run, chunks === 0 ? "report" : "extract", now, { sessions: 1, chunks, repositories: map?.repos.length ?? 0, directory_repos: directoryRepos });
         return `requested chunks:${String(chunks)}`;
       }
       for (const session of sessions) {
@@ -525,7 +547,7 @@ async function stepRun(
           chunks += 1;
         }
       }
-      advance(database, run, chunks === 0 ? "report" : "extract", now, { sessions: sessions.length, chunks, repositories: map?.repos.length ?? 0 });
+      advance(database, run, chunks === 0 ? "report" : "extract", now, { sessions: sessions.length, chunks, repositories: map?.repos.length ?? 0, directory_repos: directoryRepos });
       return `sessions:${String(sessions.length)} chunks:${String(chunks)}`;
     }
     case "extract": {
@@ -679,11 +701,11 @@ async function stepRun(
         advance(database, run, "defend", now);
         return "verify_complete";
       }
-      if (map === undefined) {
+      if (map === undefined || !map.repos.some(isReadableRepo)) {
         for (const item of items) {
           database.prepare("UPDATE dream_items SET verdict_json = ? WHERE item_id = ?").run(json({
             id: String(item.item_id), claim_type: "external_system", durability: "long_term", scope: "project", subsystem: "",
-            verdict: "not_repo_verifiable", branch: "", evidence: [], reason: "Project has no Git repository to verify against.", refined_statement: "",
+            verdict: "not_repo_verifiable", branch: "", evidence: [], reason: "Project has no readable baseline to verify against.", refined_statement: "",
             documented_at: "", user_support: "not_applicable", detail_check: "none"
           } satisfies Verdict), String(item.item_id));
         }
@@ -751,7 +773,7 @@ async function stepRun(
          WHERE run_id = ? AND defense_json IS NULL
            AND json_extract(verdict_json, '$.verdict') IN ('contradicted', 'stale') LIMIT ?`
       ).all(run.runId, defenseBatchSize);
-      if (items.length === 0 || map === undefined) {
+      if (items.length === 0 || map === undefined || !map.repos.some(isReadableRepo)) {
         advance(database, run, "tier", now);
         return "defense_complete";
       }
@@ -811,9 +833,25 @@ async function stepRun(
           database.prepare("UPDATE dream_items SET verdict_json = json_set(verdict_json, '$.documented_missing', json(?)) WHERE item_id = ?")
             .run(JSON.stringify(missing), String(item.item_id));
         }
+        const workingTreeSelfEvidence = finalVerdict === "confirmed" && map !== undefined
+          ? await evaluateWorkingTreeSelfEvidence(
+              verdict?.evidence ?? [],
+              String(item.first_seen_at).slice(0, 10),
+              async (path) => {
+                const routed = routePath(map, path);
+                if (routed?.repo.kind !== "directory") return undefined;
+                const resolved = await resolveDirectoryTarget(routed.repo.directory, routed.inner, "file");
+                if (!resolved.ok) return undefined;
+                const info = await stat(resolved.fullPath).catch(() => undefined);
+                if (info === undefined || !info.isFile()) return undefined;
+                return { rank: sourceRank(routed.repo, routed.inner), date: info.mtime.toISOString().slice(0, 10) };
+              }
+            )
+          : false;
         const { tier, reason } = tierOf({
           scope,
           catchAllProject,
+          workingTreeSelfEvidence,
           // The user's own words are not about retired code, whatever evidence the verifier found.
           retiredOnly: item.explicit_user !== 1 && retiredEvidence(verdict?.evidence ?? [], configuration.retired.flatMap((entry) => entry.paths)),
           userRequested: run.request !== undefined,
@@ -834,12 +872,17 @@ async function stepRun(
             presearch: parseJson(item.presearch_json, [])
           })
         });
+        if (reason === "working_tree_self_evidence") {
+          counts.working_tree_self_evidence = (counts.working_tree_self_evidence ?? 0) + 1;
+        }
         database.prepare("UPDATE dream_items SET tier = ?, tier_reason = ?, scope = ? WHERE item_id = ?").run(tier, reason, scope, String(item.item_id));
         counts[`tier_${tier}`] = (counts[`tier_${tier}`] ?? 0) + 1;
       }
       // Re-tiering replaces earlier tier counts instead of accumulating them.
       const previous = Object.fromEntries(Object.entries(run.stats).filter(([key]) => !key.startsWith("tier_")));
-      if (appliesRun(run, configuration)) markApplyPending(database, run.runId);
+      const willApply = appliesRun(run, configuration);
+      database.prepare("UPDATE dream_runs SET mode = ? WHERE run_id = ?").run(willApply ? "apply" : "shadow", run.runId);
+      if (willApply) markApplyPending(database, run.runId);
       advance(database, run, "report", now, { ...previous, items: items.length, ...counts });
       return `tiered ${String(items.length)}`;
     }

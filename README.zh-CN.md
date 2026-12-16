@@ -390,9 +390,9 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | `appraise` | `true` | 只留有长期价值的条目；`remember extract` 发起的运行不做这一步 |
 | `check_refinements` | `true` | 验证器的改写偏离了原意时撤回改写 |
 | `recent_work`、`recent_work_idle_minutes`、`recent_work_days` | `true`、`20`、`7` | 最近工作笔记的开关、空闲多久后写、保留几天 |
-| `catch_all_projects` | `true` | 是否给兜底项目排 dreaming |
+| `catch_all_projects` | `true` | 是否给兜底项目排 dreaming 和写最近工作笔记 |
 | `skip_roots` | `[]` | 根目录全在这些目录下的项目不排定时 dreaming、不写最近工作；采集、注入和 `dream run` 不受影响 |
-| `host_skill_roots` | `[]` | agent 会加载的 Skill 目录；在 Git 项目里，每个 agent 都会从中加载的知识不再写成记忆 |
+| `host_skill_roots` | `[]` | agent 会加载的 Skill 目录；每个 agent 都会从中加载的知识不再写成记忆 |
 | `host_instruction_files` | `[]` | 每个会话都会加载的指令文件；apply 时当作人工撰写的知识 |
 | `instruction_suggestions` | `true` | 为 `host_instruction_files` 建议全局规则 |
 | `merge_suggestions` | `true` | 每周为同一话题的 dreaming 记忆起草合并建议 |
@@ -401,6 +401,14 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 | `codex_home` | 不设置 | dreaming 模型调用用的 Codex 目录。设置了就优先于 `MEMSTORE_LUNA_CODEX_HOME`；不设置时用这个环境变量（安装器按 `--luna-codex-home` 写进 Worker，默认 `~/.codex`），再没有就用 `~/.codex` |
 
 这一段整体校验：有一个未知或拼错的键，整段就无效，dreaming 回到默认值，也就是关闭。`memstore doctor` 会在 `runtime_config` 一项里指出是哪个键。
+
+**`[projects]`**
+
+| 键 | 默认 | 作用 |
+| --- | --- | --- |
+| `container_roots` | `[]` | 普通项目容器父目录：其下的一级非隐藏普通子目录首次进入会话即自动登记为独立项目，不被主目录兜底吞掉（ADR-0209）；Git 仓库始终优先 |
+
+普通目录项目与混合工作区（普通根目录 + 嵌套独立 Git 子仓）与 Git 仓库同等参与夜间 dreaming 核实：嵌套子仓仍按 Git 基线核实，单个通过准入检查的普通根目录按工作区只读核实，带 `.git`/虚拟环境剪枝、三层密钥护栏和防自证规则（ADR-0209）。
 
 **`[jev]`** 配置可选的 [Jev 相关性过滤](#可选的-jev-相关性过滤)。
 
@@ -464,7 +472,7 @@ dreaming 从中只保留全局知识。要让某个目录成为独立项目，�
 在其他模型任务重新成功后会自动重试，最多两次，间隔六小时。修好原因后想自己恢复，先运行
 `memstore operation retry RUN_ID --preview`，再去掉 `--preview` 运行，从失败的那一页接着做，已完成的页会保留。
 
-`doctor` 还会校验 `config.toml` 里的 `[dreaming]`、`[jev]` 和 `[adapters]`：拼错的键或无效的值本来会让 dreaming 或 Jev 悄悄失效，现在会显示为 `runtime_config` 警告，并指出是哪个键。
+`doctor` 还会校验 `config.toml` 里的 `[dreaming]`、`[jev]`、`[adapters]` 和 `[projects]`：拼错的键、无效的值或与已有项目冲突的 `container_roots` 会显示为 `runtime_config` 警告，并指出原因。
 
 ## 可选的 Jev 相关性过滤
 

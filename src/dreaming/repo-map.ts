@@ -2,7 +2,10 @@ import { readdir, stat } from "node:fs/promises";
 import { join, normalize, relative, sep } from "node:path";
 import { z } from "zod";
 
+import { directoryRootAllowed, hasGitMarker } from "./directory-evidence.js";
 import { git, gitText, isAncestor } from "./git.js";
+
+export { hasGitMarker };
 
 /**
  * A repository map describes every Git repository that can serve as evidence for
@@ -22,7 +25,7 @@ export const temporaryRootPattern = /^(?:\/private)?\/(?:tmp|var\/folders)(?:\/|
 
 export const repoEntrySchema = z.object({
   path: z.string(),
-  kind: z.enum(["root", "nested", "submodule"]),
+  kind: z.enum(["root", "nested", "submodule", "directory"]),
   directory: z.string(),
   clone: z.string(),
   parent: z.string().optional(),
@@ -41,19 +44,20 @@ export const repoMapSchema = z.object({
   builtAt: z.string(),
   repos: z.array(repoEntrySchema),
   // Absolute paths: the verifier sandbox runs with an isolated HOME.
-  hostSkillRoots: z.array(z.string()).default([])
+  hostSkillRoots: z.array(z.string()).default([]),
+  notes: z.array(z.string()).default([])
 });
 export type RepoMap = z.infer<typeof repoMapSchema>;
+
+export function isReadableRepo(repo: RepoEntry): boolean {
+  return repo.kind === "directory" || repo.sha !== null;
+}
 
 const excludedDirectories = new Set([
   ".git", "node_modules", "tmp", "dist", "build", "out", "coverage", "__pycache__", ".venv", "venv", ".worktrees"
 ]);
 const maximumDepth = 4;
 const maximumRepositories = 32;
-
-async function hasGitMarker(directory: string): Promise<boolean> {
-  return stat(join(directory, ".git")).then(() => true, () => false);
-}
 
 async function discoverNested(root: string): Promise<string[]> {
   const found: string[] = [];
@@ -108,17 +112,33 @@ async function isDocsOnly(directory: string, sha: string): Promise<boolean> {
   return prose / files.length >= 0.7;
 }
 
+export interface BuildRepoMapOptions {
+  readonly home?: string;
+  readonly vaultRoot?: string;
+  readonly runtimeRoot?: string;
+  readonly allowTemporaryRoots?: boolean;
+}
+
 export async function buildRepoMap(
   clones: readonly string[],
   builtAt: string,
-  hostSkillRoots: readonly string[] = []
+  hostSkillRoots: readonly string[] = [],
+  options: BuildRepoMapOptions = {}
 ): Promise<RepoMap> {
   const best = new Map<string, RepoEntry>();
+  const plainClones: string[] = [];
+  const discoveredNested = new Set<string>();
+  const notes: string[] = [];
   for (const clone of clones) {
-    if (!(await hasGitMarker(clone))) continue;
+    const isGitRoot = await hasGitMarker(clone);
+    const nested = await discoverNested(clone);
+    for (const path of nested) discoveredNested.add(normalize(path));
+    if (!isGitRoot) plainClones.push(clone);
+    // Plain roots never enter git commands (baselineOf / submodule status) so an
+    // enclosing outer Git repository can never leak into a plain Project's map.
     const candidates: { path: string; kind: "root" | "nested" }[] = [
-      { path: ".", kind: "root" },
-      ...(await discoverNested(clone)).map((path) => ({ path, kind: "nested" as const }))
+      ...(isGitRoot ? [{ path: ".", kind: "root" as const }] : []),
+      ...nested.map((path) => ({ path, kind: "nested" as const }))
     ];
     const submodules = new Map<string, string>();
     for (const candidate of candidates) {
@@ -187,18 +207,56 @@ export async function buildRepoMap(
       fetchedAt: parent.fetchedAt
     });
   }
-  const repos = [...best.values()].sort((a, b) => b.path.length - a.path.length || a.path.localeCompare(b.path));
-  return { schemaVersion: 1, builtAt, repos, hostSkillRoots: [...hostSkillRoots] };
+  // Plain-directory working-tree root (ADR-0209): only when no Git root claimed ".",
+  // the Project has a single plain root, and it passes admission guards.
+  if (!best.has(".") && plainClones.length > 0) {
+    if (plainClones.length === 1) {
+      const plainRoot = plainClones[0] as string;
+      if (await directoryRootAllowed(plainRoot, options)) {
+        best.set(".", {
+          path: ".",
+          kind: "directory",
+          directory: plainRoot,
+          clone: plainRoot,
+          ref: "working-tree",
+          sha: null,
+          fetchedAt: null,
+          docsOnly: false
+        });
+      } else {
+        notes.push("plain root excluded from working-tree verification by admission policy");
+      }
+    } else {
+      notes.push("multiple plain roots; working-tree verification skipped");
+    }
+  }
+  for (const nestedPath of [...discoveredNested].sort((a, b) => a.localeCompare(b))) {
+    if (!best.has(nestedPath)) {
+      notes.push(`nested (no baseline): ${nestedPath}`);
+    }
+  }
+  // Put "." strictly last so single-character nested repository names are never shadowed.
+  const repos = [...best.values()].sort((a, b) =>
+    (a.path === "." ? 1 : b.path === "." ? -1 : b.path.length - a.path.length || a.path.localeCompare(b.path)));
+  return { schemaVersion: 1, builtAt, repos, hostSkillRoots: [...hostSkillRoots], notes };
 }
 
 /** Longest-prefix routing from a project-relative path to its repository. */
 export function routePath(map: RepoMap, path: string): { readonly repo: RepoEntry; readonly inner: string } | undefined {
   const cleaned = normalize(path.replace(/^\.\/+/u, ""));
-  for (const repo of map.repos) {
-    if (repo.path === "." ) return { repo, inner: cleaned };
+  let rootEntry: RepoEntry | undefined;
+  const nonRoot = map.repos.filter((repo) => {
+    if (repo.path === ".") {
+      rootEntry = repo;
+      return false;
+    }
+    return true;
+  }).sort((a, b) => b.path.length - a.path.length || a.path.localeCompare(b.path));
+  for (const repo of nonRoot) {
     if (cleaned === repo.path) return { repo, inner: "." };
     if (cleaned.startsWith(`${repo.path}${sep}`)) return { repo, inner: relative(repo.path, cleaned) };
   }
+  if (rootEntry !== undefined) return { repo: rootEntry, inner: cleaned };
   return undefined;
 }
 
